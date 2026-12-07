@@ -33,16 +33,7 @@ button{cursor:pointer}
 /* ---------- camera screen ---------- */
 #app{position:fixed;inset:0;overflow:hidden;background:#000}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-#aim{position:absolute;left:10%;width:80%;border-radius:14px;box-shadow:0 0 0 200vmax rgba(0,0,0,.42);pointer-events:none;transition:border-color .2s}
-#aim::before,#aim::after{content:"";position:absolute;inset:-3px;border:3px solid rgba(255,255,255,.95);border-radius:16px;
-  -webkit-mask:linear-gradient(#000 0 0) top/100% 22% no-repeat,linear-gradient(#000 0 0) bottom/100% 22% no-repeat;
-          mask:linear-gradient(#000 0 0) top/100% 22% no-repeat,linear-gradient(#000 0 0) bottom/100% 22% no-repeat}
-#aim::after{-webkit-mask:linear-gradient(#000 0 0) left/16% 100% no-repeat,linear-gradient(#000 0 0) right/16% 100% no-repeat;
-          mask:linear-gradient(#000 0 0) left/16% 100% no-repeat,linear-gradient(#000 0 0) right/16% 100% no-repeat}
-#aim.hit::before,#aim.hit::after{border-color:#3ddc84}
-#aimCenter{position:absolute;left:31.25%;top:31.25%;width:37.5%;height:37.5%;border:1.5px dashed rgba(255,255,255,.55);border-radius:8px}
-#aim.busy #aimCenter{animation:pulse 1.2s ease-in-out infinite}
-@keyframes pulse{50%{border-color:rgba(255,255,255,.15)}}
+#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #topbar{position:absolute;top:calc(var(--safe-t) + 8px);left:8px;right:8px;display:flex;align-items:center;gap:8px;direction:ltr}
 .chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:18px;border:0;background:var(--chip);color:var(--fg);font-size:14px;backdrop-filter:blur(8px);box-shadow:0 1px 4px rgba(0,0,0,.2);max-width:calc(100% - 120px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
@@ -76,7 +67,8 @@ button{cursor:pointer}
 .sub{font-size:calc(14px * var(--s));color:var(--muted);margin:calc(4px * var(--s)) 0}
 .sugg{display:flex;flex-wrap:wrap;gap:8px;margin:calc(6px * var(--s)) 0}
 .sugg button{min-height:40px;padding:4px 14px;border-radius:20px;border:1px solid var(--line);background:var(--bg);font-size:calc(15px * var(--s));font-weight:600;direction:ltr}
-#sheet.stale>:not(.stale-label){opacity:.4}
+#sheet .entry+.entry{margin-top:calc(8px * var(--s));padding-top:calc(6px * var(--s));border-top:2px solid var(--line)}
+#sheet .entry.stale>:not(.stale-label){opacity:.4}
 .stale-label{font-size:calc(14px * var(--s));font-weight:700;color:var(--warn);margin-bottom:calc(2px * var(--s))}
 #actions{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-b));background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
 .bigbtn{flex:1;min-height:54px;border-radius:14px;border:0;background:rgba(255,255,255,.94);color:#111;font-size:17px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -120,7 +112,7 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
 <body>
 <div id="app">
   <video id="video" playsinline muted autoplay></video>
-  <div id="aim" aria-hidden="true"><div id="aimCenter"></div></div>
+  <canvas id="overlay" aria-hidden="true"></canvas>
   <div id="topbar">
     <button id="dataChip" class="chip" type="button"><span class="dot"></span><span id="dataChipText"></span></button>
     <div class="spacer"></div>
@@ -204,6 +196,11 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
     <section class="box">
       <h2 data-i18n="advanced"></h2>
       <label class="row" style="margin:0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+      <h2 style="margin-top:16px" data-i18n="logTitle"></h2>
+      <p class="small" data-i18n="logHelp"></p>
+      <div id="logInfo" class="status"></div>
+      <label class="row" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
+      <div class="row"><button id="btnShareLog" class="btn" type="button" data-i18n="logShare"></button><button id="btnClearLog" class="btn" type="button" data-i18n="logClear"></button></div>
       <div class="row"><button id="btnClear" class="btn" type="button" data-i18n="clearData"></button></div>
       <p class="small" id="aboutLine"></p>
     </section>
@@ -507,69 +504,123 @@ var Core = (function () {
     return out;
   }
 
-  // ---------- live consistency filter ----------
-  // Every code (even a clean sheet hit) must be seen in `need` of the last `windowSize` reads before it is shown.
-  function ScanFilter(opts) {
-    opts = opts || {};
-    this.windowSize = opts.windowSize || 4;
-    this.need = opts.need || 2;
-    this.history = [];
-    this.current = null;
-    this.sheetSeen = Object.create(null);
-  }
-  ScanFilter.prototype.count = function (code) {
-    var n = 0;
-    for (var i = 0; i < this.history.length; i++) if (this.history[i].indexOf(code) >= 0) n++;
-    return n;
-  };
-  // returns {result, changed}; result = {code, found:bool} or null (nothing confident yet).
-  // Rules (user priority: a miss is OK, a wrong location is not):
-  //  - every code must be read in `need` (2) of the last `windowSize` frames before it is shown, even a clean sheet hit;
-  //  - 'fuzzy' reads (one letter off) are never shown as a match, only offered as "did you mean";
-  //  - if two codes one character apart were both read recently, nothing changes until one clearly wins;
-  //  - while the code on screen is still being read, nothing replaces it; "not in table" never replaces a match
-  //    that was seen in the window.
-  ScanFilter.prototype.push = function (cands) {
-    var shown = cands.filter(function (c) { return c.cls !== 'fuzzy'; });
-    this.history.push(shown.map(function (c) { return c.code; }));
-    if (this.history.length > this.windowSize) this.history.shift();
-    var self = this, cur = this.current, pick = null;
-    var curAlive = !!(cur && this.count(cur.code) > 0);
-    if (cur && shown.some(function (c) { return c.code === cur.code; })) return { result: cur, changed: false };
-    shown.forEach(function (c) { if (c.inSheet) self.sheetSeen[c.code] = 1; });
-    // two different sheet codes both confirmed in the window (two tags in view?) -> show nothing new
-    var confirmed = Object.keys(this.sheetSeen).filter(function (c) { return self.count(c) >= self.need; });
-    if (confirmed.length >= 2) return { result: cur, changed: false };
-    var ok = shown.filter(function (c) { return self.count(c.code) >= self.need && !self.contested(c.code); });
-    var rank = { strong: 0, weak: 1, unknown: 2 };
-    ok.sort(function (x, y) { return rank[x.cls] - rank[y.cls] || self.count(y.code) - self.count(x.code); });
-    var best = ok[0];
-    if (best && best.inSheet) pick = { code: best.code, found: true };
-    else if (best && !(curAlive && cur.found)) pick = { code: best.code, found: false };
-    var changed = false;
-    if (pick && (!cur || cur.code !== pick.code)) { this.current = pick; changed = true; }
-    return { result: this.current, changed: changed };
-  };
-  // another code one character away was read in the window and this one is not clearly ahead
-  ScanFilter.prototype.contested = function (code) {
-    var seen = Object.create(null), self = this;
-    this.history.forEach(function (h) { h.forEach(function (c) { seen[c] = 1; }); });
-    return Object.keys(seen).some(function (o) {
-      if (o === code || o.length !== code.length) return false;
-      var d = 0; for (var i = 0; i < o.length; i++) if (o[i] !== code[i]) d++;
-      return d === 1 && self.count(code) < self.count(o) + 2;
+  // ---------- automatic label finding (no aiming) ----------
+  // On a small copy of the whole camera picture (~450 px wide): find letter-sized ink blobs, group blobs that sit
+  // close together with similar sizes (= lines of text on one label/sticker), and return those groups as regions,
+  // best first. Coordinates are fractions (0..1) of the picture.
+  function detectRegions(img, opt) {
+    opt = opt || {};
+    var W = img.width, H = img.height;
+    var pre = preprocess(img, { mode: 'adaptive', offset: opt.offset || 16, maxChar: 0.2, minPix: 4 });
+    var lim = 0.15 * Math.min(W, H), b = [];
+    pre.boxes.forEach(function (x) {
+      var lg = Math.max(x.w, x.h), sm = Math.min(x.w, x.h);
+      if (lg >= 5 && lg <= lim && lg / sm <= 6) b.push({ cx: x.cx, cy: x.cy, w: x.w, h: x.h, s: lg });
     });
+    var n = b.length, parent = new Int32Array(n), i, j;
+    for (i = 0; i < n; i++) parent[i] = i;
+    function find(a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; }
+    // grid so that only nearby blobs are compared
+    var cell = 24, grid = Object.create(null);
+    for (i = 0; i < n; i++) { var k = Math.floor(b[i].cx / cell) + ',' + Math.floor(b[i].cy / cell); (grid[k] || (grid[k] = [])).push(i); }
+    for (i = 0; i < n; i++) {
+      var gx = Math.floor(b[i].cx / cell), gy = Math.floor(b[i].cy / cell);
+      for (var ox = -1; ox <= 1; ox++) for (var oy = -1; oy <= 1; oy++) {
+        var list = grid[(gx + ox) + ',' + (gy + oy)]; if (!list) continue;
+        for (var q = 0; q < list.length; q++) {
+          j = list[q]; if (j <= i) continue;
+          var m = Math.max(b[i].s, b[j].s), r = m / Math.min(b[i].s, b[j].s);
+          if (r < 2.5 && Math.abs(b[i].cx - b[j].cx) < 1.6 * m && Math.abs(b[i].cy - b[j].cy) < 1.6 * m) parent[find(i)] = find(j);
+        }
+      }
+    }
+    var groups = Object.create(null);
+    for (i = 0; i < n; i++) { var root = find(i); (groups[root] || (groups[root] = [])).push(b[i]); }
+    // labels and stickers are light: integral image of "light" pixels to measure how much of a region is light
+    var d = img.data, hist = new Uint32Array(256), np = W * H, lum = new Uint8Array(np), pp;
+    for (i = 0, pp = 0; i < np; i++, pp += 4) { lum[i] = (d[pp] * 77 + d[pp + 1] * 150 + d[pp + 2] * 29) >> 8; hist[lum[i]]++; }
+    var light = 0.6 * pct(hist, np, 0.98), W1 = W + 1, integ = new Uint32Array(W1 * (H + 1));
+    for (var yy = 1; yy <= H; yy++) { var rs = 0; for (var xx = 1; xx <= W; xx++) { rs += lum[(yy - 1) * W + xx - 1] >= light ? 1 : 0; integ[yy * W1 + xx] = integ[(yy - 1) * W1 + xx] + rs; } }
+    function lightFrac(x0, y0, x1, y1) {
+      x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+      var a = (x1 - x0) * (y1 - y0); if (a <= 0) return 0;
+      return (integ[y1 * W1 + x1] - integ[y0 * W1 + x1] - integ[y1 * W1 + x0] + integ[y0 * W1 + x0]) / a;
+    }
+    var regs = [];
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k]; if (g.length < 5) return;
+      var sz = g.map(function (x) { return x.s; }).sort(function (p, q2) { return p - q2; }), med = sz[sz.length >> 1];
+      var cons = g.filter(function (x) { return x.s > 0.6 * med && x.s < 1.6 * med; }).length / g.length;
+      var x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+      g.forEach(function (x) { x0 = Math.min(x0, x.cx - x.w / 2); x1 = Math.max(x1, x.cx + x.w / 2); y0 = Math.min(y0, x.cy - x.h / 2); y1 = Math.max(y1, x.cy + x.h / 2); });
+      var lf = lightFrac(x0, y0, x1, y1);
+      var mg = 1.2 * med + 0.12 * Math.max(x1 - x0, y1 - y0);
+      x0 = Math.max(0, x0 - mg); y0 = Math.max(0, y0 - mg); x1 = Math.min(W, x1 + mg); y1 = Math.min(H, y1 + mg);
+      var ang = estimateAngles(g, { minSize: 4, max: 1 });
+      regs.push({ x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H, angle: ang.length ? ang[0] : 0,
+        n: g.length, size: med / W, light: Math.round(lf * 100) / 100, score: Math.min(g.length, 40) * cons * (0.5 + lf) });
+    });
+    regs.sort(function (p, q2) { return q2.score - p.score; });
+    var out = [];
+    regs.forEach(function (r2) { if (r2.score >= 2 && out.length < (opt.max || 6) && !out.some(function (o) { return iou(o, r2) > 0.5; })) out.push(r2); });
+    return out;
+  }
+  function iou(a, b2) {
+    var ix = Math.max(0, Math.min(a.x + a.w, b2.x + b2.w) - Math.max(a.x, b2.x)), iy = Math.max(0, Math.min(a.y + a.h, b2.y + b2.h) - Math.max(a.y, b2.y));
+    var inter = ix * iy, u = a.w * a.h + b2.w * b2.h - inter;
+    return u > 0 ? inter / u : 0;
+  }
+  // tiny grey thumbnail to tell whether the picture changed since the last label search
+  function thumb(img) {
+    var tw = 24, th = 32, out = new Uint8Array(tw * th), W = img.width, H = img.height, d = img.data;
+    for (var y = 0; y < th; y++) for (var x = 0; x < tw; x++) {
+      var p = (Math.floor((y + 0.5) * H / th) * W + Math.floor((x + 0.5) * W / tw)) * 4;
+      out[y * tw + x] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+    }
+    return out;
+  }
+  function thumbDiff(a, b2) { if (!a || !b2) return 255; var s2 = 0; for (var i2 = 0; i2 < a.length; i2++) s2 += Math.abs(a[i2] - b2[i2]); return s2 / a.length; }
+
+  // ---------- live reading rule (per tracked label) ----------
+  // User decision: fast and responsive beats slow and certain ("a quick flash of a wrong code is fine, as long as
+  // it shows a correct code eventually"). The big code on the card is the user's check.
+  //  - latest read wins: a code is shown from its FIRST read and replaced by the next different read;
+  //  - a code that IS in the sheet always beats one that isn't: a "not in table" read never replaces a shown
+  //    sheet code, unless that same not-in-sheet code is read twice IN A ROW on the label (then it replaces it, so
+  //    a one-off misread into a real code can't hold a wrong location); two not-in-sheet reads -> the latest is
+  //    shown as "not in table";
+  //  - 'fuzzy' reads (one letter off) are never shown, only offered as "similar codes";
+  //  - one read with two different sheet codes in it is ambiguous -> no change (one strong read beats weak ones).
+  function ScanFilter() { this.current = null; this.unkRun = null; }
+  // returns {result, changed, read}: result = what this label shows ({code, found}) or null;
+  // read = this frame itself produced that result (so it can be shown again after it timed out)
+  ScanFilter.prototype.push = function (cands) {
+    var cur = this.current, pick = null;
+    var uniq = function (cls, inSheet) {
+      return cands.filter(function (c) { return c.cls === cls && c.inSheet === inSheet; }).map(function (c) { return c.code; })
+        .filter(function (c, i, a) { return a.indexOf(c) === i; });
+    };
+    var strong = uniq('strong', true), weak = uniq('weak', true), unk = uniq('unknown', false);
+    var u = unk[unk.length - 1];                         // consecutive reads of the same not-in-sheet code
+    this.unkRun = u && !strong.length && !weak.length ? { code: u, n: this.unkRun && this.unkRun.code === u ? this.unkRun.n + 1 : 1 } : null;
+    if (strong.length === 1) pick = { code: strong[0], found: true };
+    else if (!strong.length && weak.length === 1) pick = { code: weak[0], found: true };
+    else if (!strong.length && !weak.length && unk.length && (!(cur && cur.found) || this.unkRun.n >= 2)) pick = { code: u, found: false };
+    var changed = !!(pick && (!cur || cur.code !== pick.code));
+    if (pick) this.current = pick;
+    return { result: this.current, changed: changed, read: !!pick };
   };
-  ScanFilter.prototype.reset = function () { this.history = []; this.current = null; this.sheetSeen = Object.create(null); };
+  ScanFilter.prototype.reset = function () { this.current = null; this.unkRun = null; };
 
   // Picks the rotation (and threshold) for each live frame. Tries the estimated text angles and quarter
   // turns in turn; once a rotation produced a code-like read it sticks to it while reads keep coming.
   // the four ways a live frame is cut + cleaned, used in turn (measured best on the test photos, see tests/)
+  // (flat: even out light/shadow first, assuming a white label with dark text - see flatField)
   var LIVE_VIEWS = [
-    { zoom: 1, mode: 'adaptive', offset: 20 },
-    { zoom: 1.6, mode: 'masked', offset: 12 },
-    { zoom: 1, mode: 'adaptive', offset: 32 },
-    { zoom: 2.2, mode: 'masked', offset: 20 }
+    { zoom: 1, mode: 'adaptive', offset: 20, flat: true },
+    { zoom: 1.6, mode: 'masked', offset: 12, flat: true },
+    { zoom: 1, mode: 'adaptive', offset: 32, flat: true },
+    { zoom: 2.2, mode: 'masked', offset: 20, flat: true }
   ];
   function LiveScheduler(opts) {
     opts = opts || {};
@@ -593,7 +644,7 @@ var Core = (function () {
     return { angle: angle, planLength: plan.length };
   };
   // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
-  // another chance: zoom 1 = the whole aiming box, zoom > 1 = its centre enlarged (small sewn labels).
+  // another chance: zoom 1 = the whole region, zoom > 1 = its centre enlarged (small sewn labels).
   LiveScheduler.prototype.nextView = function () { return this.views[this.f++ % this.views.length]; };
   // Motion-blur gate: skip frames much blurrier than this view of the scene recently gave
   // (kept per view, because the zoomed view is naturally softer). Never more than 2 skips in a row.
@@ -627,6 +678,127 @@ var Core = (function () {
       return;
     }
     if (this.sticky != null && ++this.misses >= 3) { this.sticky = null; this.misses = 0; }
+  };
+
+  // ---------- tracking labels across frames ----------
+  // Each tracked region (one physical label) has its own reading rule (ScanFilter) and rotation scheduler, so
+  // reads from two different tags are never mixed: a new code on the SAME region replaces that region's result,
+  // codes on DIFFERENT regions are shown as separate results, each with its own code.
+  var REGION_VIEWS = [
+    { zoom: 1, mode: 'adaptive', offset: 20, flat: true },
+    { zoom: 1, mode: 'masked', offset: 12, flat: true },
+    { zoom: 1, mode: 'adaptive', offset: 32, flat: true },
+    { zoom: 1, mode: 'masked', offset: 20, flat: true }
+  ];
+  var STALE_MS = 3000, CLEAR_MS = 12000;
+  // How much to scale a region's full-resolution crop for OCR. Measured on the test photos: ~50 px letters read
+  // as well as the old fixed 864 px upscale and faster (30 px lost recall). A region with known letter size
+  // (box.size = letter height / picture width) is scaled to ~TEXT_PX letters,
+  // never beyond outSide px on the long side. The centre area (letter size unknown) is scaled to outSide.
+  var TEXT_PX = 50;
+  function cropScale(box, cropW, cropH, picW, outSide) {
+    var s = outSide / Math.max(cropW, cropH);
+    if (box && box.size) s = Math.min(s, TEXT_PX / (box.size * picW));
+    return s;
+  }
+  function RegionTracker(opts) {
+    opts = opts || {};
+    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0;
+    this.aspect = opts.aspect || 0.5;                       // visible picture width / height
+    this.center = this.makeTrack(this.centerBox(), 'center');
+  }
+  RegionTracker.prototype.centerBox = function () {
+    var w = 0.8, h = Math.min(0.9, w * 0.75 * this.aspect);  // fallback area in the middle of the picture
+    return { x: (1 - w) / 2, y: 0.42 - h / 2, w: w, h: h };
+  };
+  RegionTracker.prototype.setAspect = function (a) { if (a && Math.abs(a - this.aspect) > 0.01) { this.aspect = a; this.center.box = this.centerBox(); } };
+  RegionTracker.prototype.makeTrack = function (box, kind) {
+    return { id: kind === 'center' ? 'center' : this.nextId++, kind: kind || 'region', box: box, seen: this.frame, lastOcr: -1e9,
+      score: box.score || 1, lastCodes: [], filter: new ScanFilter(), sched: new LiveScheduler({ views: kind === 'center' ? LIVE_VIEWS : REGION_VIEWS }), candAt: -1e9 };
+  };
+  function centreDist(b) { var dx = b.x + b.w / 2 - 0.5, dy = (b.y + b.h / 2 - 0.45) / 1.4; return Math.sqrt(dx * dx + dy * dy); }
+  // regions: output of detectRegions for this frame (or null = picture unchanged, keep the tracks as they are)
+  RegionTracker.prototype.update = function (regions) {
+    this.frame++;
+    var self = this;
+    if (regions) {
+      var used = [];
+      regions.forEach(function (r) {
+        var best = null, bestV = 0;
+        self.tracks.forEach(function (t) {
+          if (used.indexOf(t) >= 0) return;
+          var v = iou(t.box, r);
+          var dx = (t.box.x + t.box.w / 2) - (r.x + r.w / 2), dy = (t.box.y + t.box.h / 2) - (r.y + r.h / 2);
+          if (v < 0.25 && Math.sqrt(dx * dx + dy * dy) < 0.5 * Math.max(r.w, r.h, t.box.w, t.box.h)) v = 0.25;
+          if (v > bestV) { bestV = v; best = t; }
+        });
+        if (best && bestV >= 0.25) { best.box = r; best.score = r.score; best.seen = self.frame; used.push(best); }
+        else { var t = self.makeTrack(r, 'region'); self.tracks.push(t); used.push(t); }
+      });
+    } else this.tracks.forEach(function (t) { if (self.frame - t.seen <= 1) t.seen = self.frame; });
+    this.tracks = this.tracks.filter(function (t) { return self.frame - t.seen <= 6; });
+    if (this.tracks.length > 8) { this.tracks.sort(function (a, b) { return b.score - a.score; }); this.tracks.length = 8; }
+    return this.tracks;
+  };
+  // which region to read this frame: best mix of text-likeness, closeness to the centre and time since last read.
+  // The centre (with zoomed views) is read when nothing is found, and every 4th frame while no
+  // region has produced anything code-like (small sewn labels that the search misses).
+  RegionTracker.prototype.pick = function () {
+    var self = this, live = this.tracks.filter(function (t) { return self.frame - t.seen <= 1; });
+    this.picks++;
+    var anyCands = this.tracks.some(function (t) { return self.frame - t.candAt < 8; });
+    if (!live.length || (!anyCands && this.picks % 4 === 0)) return this.center;
+    var best = null, bestP = -1;
+    live.forEach(function (t) {
+      var confirmed = self.results.some(function (r) { return (r.trackId === t.id || t.lastCodes.indexOf(r.code) >= 0) && self.frame - r.frameSeen < 2; });
+      var p = Math.min(t.score, 40) / (0.3 + centreDist(t.box)) * (1 + Math.min(12, self.frame - t.lastOcr)) * (confirmed ? 0.15 : 1) * (self.frame - t.candAt < 6 ? 2 : 1);
+      if (p > bestP) { bestP = p; best = t; }
+    });
+    return best;
+  };
+  // feed one OCR read of `track`; returns true when the list of shown results changed
+  RegionTracker.prototype.report = function (track, angle, cands, lines, now) {
+    track.lastOcr = this.frame;
+    track.lastCodes = cands.filter(function (c) { return c.cls !== 'fuzzy'; }).map(function (c) { return c.code; });
+    track.sched.report(angle, cands, lines);
+    if (cands.length || looksPromising(lines)) track.candAt = this.frame;
+    var self = this, changed = false;
+    // results whose code is read again stay fresh
+    this.results.forEach(function (r) {
+      if (cands.some(function (c) { return c.code === r.code && c.cls !== 'fuzzy'; })) { r.seenAt = now; r.frameSeen = self.frame; }
+    });
+    var res = track.filter.push(cands);
+    var listed = res.result && this.results.some(function (r) { return r.trackId === track.id && r.code === res.result.code; });
+    if (res.read && !listed) {
+      var b = track.box;
+      this.results = this.results.filter(function (r) {
+        return r.trackId !== track.id && r.code !== res.result.code && !(track.kind !== 'center' && r.trackId === 'center');   // a found label beats a centre-fallback read
+      });
+      this.results.push({ code: res.result.code, found: res.result.found, trackId: track.id, seenAt: now, frameSeen: this.frame,
+        cx: b.x + b.w / 2, cy: b.y + b.h / 2, isNew: true });
+      changed = true;
+    }
+    return changed;
+  };
+  // results to show now: expired ones removed (12 s unseen), stale ones (3 s unseen) flagged, closest to centre first
+  RegionTracker.prototype.visible = function (now) {
+    var self = this;
+    this.results = this.results.filter(function (r) {
+      if (now - r.seenAt <= Math.max(CLEAR_MS, self.clearMs || 0)) return true;
+      // timed out: that label shows nothing any more, so a new read (even "not in table") may show again
+      self.tracks.concat([self.center]).forEach(function (t) { if (t.id === r.trackId && t.filter.current && t.filter.current.code === r.code) t.filter.reset(); });
+      return false;
+    });
+    this.results.forEach(function (r) {
+      var t = self.tracks.filter(function (x) { return x.id === r.trackId; })[0];
+      if (t) { r.cx = t.box.x + t.box.w / 2; r.cy = t.box.y + t.box.h / 2; }
+      r.stale = now - r.seenAt > Math.max(STALE_MS, self.staleMs || 0);   // slow phones: 4 frame times
+    });
+    return this.results.slice().sort(function (a, b) { return centreDist({ x: a.cx, y: a.cy, w: 0, h: 0 }) - centreDist({ x: b.cx, y: b.cy, w: 0, h: 0 }); });
+  };
+  RegionTracker.prototype.clearResults = function () {
+    this.results = [];
+    this.tracks.concat([this.center]).forEach(function (t) { t.filter.reset(); });
   };
 
   // Aggregate candidates from many OCR passes over one uploaded photo (rotations / tiles).
@@ -664,7 +836,11 @@ var Core = (function () {
       var v = (src[p] * 77 + src[p + 1] * 150 + src[p + 2] * 29) >> 8;
       g[i] = v; hist[v]++;
     }
-    var lo = pct(hist, n, 0.02), hi = pct(hist, n, 0.98);
+    if (opt.flat) {                                     // labels are white with black text: even out the light first
+      g = flatField(g, w, h); hist.fill(0);
+      for (i = 0; i < n; i++) hist[g[i]]++;
+    }
+    var lo = pct(hist, n, 0.02), hi = pct(hist, n, opt.flat ? 0.9 : 0.98);
     var contrast = hi - lo;
     if (contrast > 8) {
       var lut = new Uint8ClampedArray(256), sc = 255 / contrast;
@@ -680,11 +856,33 @@ var Core = (function () {
     if (mode === 'adaptive' || mode === 'masked') g = adaptiveThreshold(g, w, h, opt.window || Math.max(15, Math.round(Math.min(w, h) / 8)) | 1, opt.offset == null ? 12 : opt.offset);
     else if (mode === 'otsu') { var t = otsu(g, n); g = new Uint8ClampedArray(n); for (i = 0; i < n; i++) g[i] = gray[i] > t ? 255 : 0; }
     var res = { data: g, width: w, height: h, contrast: contrast };
-    if (mode !== 'gray' && opt.blobs !== false) res = removeBlobs(res, { maxChar: opt.maxChar });
+    if (mode !== 'gray' && opt.blobs !== false) res = removeBlobs(res, { maxChar: opt.maxChar, minPix: opt.minPix });
     res.mode = mode; res.ink = res.data;
     if (mode === 'masked') { res.gray = gray; res.data = maskGray(gray, res.ink, w, h, 2); }
     res.sharpness = sharp;
     return res;
+  }
+  // Exposure / shadow correction for white labels: estimate the paper brightness everywhere (brightest pixel per
+  // block, smoothed, interpolated) and divide by it, so shadows and uneven light disappear and paper becomes white.
+  function flatField(g, w, h) {
+    var B = Math.max(12, Math.round(Math.min(w, h) / 12)), gw = Math.ceil(w / B), gh = Math.ceil(h / B), x, y, i;
+    var mx = new Float32Array(gw * gh), sm = new Float32Array(gw * gh);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var k = ((y / B) | 0) * gw + ((x / B) | 0); if (g[y * w + x] > mx[k]) mx[k] = g[y * w + x]; }
+    for (y = 0; y < gh; y++) for (x = 0; x < gw; x++) {               // 3x3 smoothing of the block maxima
+      var s2 = 0, c = 0;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var yy = y + dy, xx = x + dx; if (yy >= 0 && xx >= 0 && yy < gh && xx < gw) { s2 += mx[yy * gw + xx]; c++; } }
+      sm[y * gw + x] = s2 / c;
+    }
+    var out = new Uint8ClampedArray(w * h);
+    for (y = 0; y < h; y++) {
+      var fy = Math.min(gh - 1, Math.max(0, (y + 0.5) / B - 0.5)), y0 = fy | 0, y1 = Math.min(gh - 1, y0 + 1), ty = fy - y0;
+      for (x = 0; x < w; x++) {
+        var fx = Math.min(gw - 1, Math.max(0, (x + 0.5) / B - 0.5)), x0 = fx | 0, x1 = Math.min(gw - 1, x0 + 1), tx = fx - x0;
+        var bg = (sm[y0 * gw + x0] * (1 - tx) + sm[y0 * gw + x1] * tx) * (1 - ty) + (sm[y1 * gw + x0] * (1 - tx) + sm[y1 * gw + x1] * tx) * ty;
+        i = y * w + x; out[i] = g[i] * 255 / Math.max(bg, 24);
+      }
+    }
+    return out;
   }
   // keep grey pixels within r px of kept ink, paint everything else white
   function maskGray(gray, ink, w, h, r) {
@@ -818,7 +1016,7 @@ var Core = (function () {
     var pts = [], sizes = [], i;
     for (i = 0; i < boxes.length; i++) {
       var b = boxes[i], lg = Math.max(b.w, b.h), sm = Math.min(b.w, b.h);
-      if (lg < 8 || lg / sm > 4) continue;                       // specks and bars are not letters
+      if (lg < (opt.minSize || 8) || lg / sm > 4) continue;      // specks and bars are not letters
       pts.push(b); sizes.push(lg);
     }
     if (pts.length < 4) return [];
@@ -912,8 +1110,9 @@ var Core = (function () {
   return {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
-    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, looksPromising: looksPromising, parseTSV: parseTSV, aggregateUpload: aggregateUpload,
-    preprocess: preprocess, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
+    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale,
+    detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV, aggregateUpload: aggregateUpload,
+    preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
     estimateAngles: estimateAngles, rotationPlan: rotationPlan, otsu: otsu
   };
 })();
@@ -923,7 +1122,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.0.0';
+  var VERSION = '1.2.1';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -934,13 +1133,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug' };
+  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', logCrops: 'sheba.logCrops' };
 
   // ---------- strings ----------
   var T = {
     he: {
       settings: 'הגדרות', close: 'סגירה', torch: 'פנס', upload: 'העלאת תמונה', typeCode: 'הקלדת מק״ט', find: 'חיפוש',
-      hintAim: 'כוונו את המסגרת אל המק״ט שעל התווית', hintSmall: 'תווית קטנה? קרבו את הטלפון כך שהמק״ט ימלא את המסגרת המקווקוות',
+      hintAim: 'הפנו את המצלמה אל התווית — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה',
       hintEngine: 'טוען את קורא הטקסט… {p}%', hintEngineFail: 'קורא הטקסט לא נטען (צריך אינטרנט בפעם הראשונה). אפשר להקליד מק״ט.',
       hintPaused: 'הסריקה מושהית', hintNoData: 'אין נתונים עדיין — פתחו הגדרות',
       camDeniedTitle: 'אין גישה למצלמה', camDenied: 'אשרו גישה למצלמה: לחצו על סמל המנעול ליד כתובת האתר ← הרשאות ← מצלמה ← אישור. בינתיים אפשר להעלות תמונה או להקליד מק״ט.',
@@ -965,11 +1164,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
       uploadNone: 'לא נמצא מק״ט מהטבלה. נסו תמונה קרובה וחדה יותר, כשהמק״ט במרכז.', uploadMaybe: 'קריאה לא ודאית — לחצו לחיפוש ובדקו מול התווית:', uploadNotIn: 'נקרא אך לא בטבלה:',
       engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים',
+      logTitle: 'יומן שימוש', logHelp: 'נשמר רק בטלפון הזה ולא נשלח לשום מקום. "שיתוף היומן" יוצר קובץ שאפשר לשלוח כדי לשפר את המהירות.',
+      logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logShare: 'שיתוף היומן', logClear: 'מחיקת היומן', logCleared: 'היומן נמחק',
       about: 'גרסה {v} · קריאה בלבד מהגיליון'
     },
     en: {
       settings: 'Settings', close: 'Close', torch: 'Torch', upload: 'Upload photo', typeCode: 'Type code', find: 'Find',
-      hintAim: 'Point the frame at the item code on the tag', hintSmall: 'Small label? Move closer so the code fills the dashed box',
+      hintAim: 'Point the camera at the tag — no need to aim', hintSmall: 'Small label? Move the phone closer to it',
       hintEngine: 'Loading the text reader… {p}%', hintEngineFail: 'Text reader did not load (needs internet the first time). You can type the code.',
       hintPaused: 'Scanning paused', hintNoData: 'No data yet — open settings',
       camDeniedTitle: 'No camera access', camDenied: 'Allow the camera: tap the lock icon next to the address → Permissions → Camera → Allow. Meanwhile you can upload a photo or type the code.',
@@ -994,6 +1195,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
       uploadNone: 'No item code from the table found. Try a closer, sharper photo with the code in the middle.', uploadMaybe: 'Unsure read — tap to look it up and check the tag:', uploadNotIn: 'Read but not in the table:',
       engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women',
+      logTitle: 'Usage log', logHelp: 'Kept on this phone only and never sent anywhere. "Share log" makes a file you can send to help make scanning faster.',
+      logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logShare: 'Share log', logClear: 'Clear log', logCleared: 'Log cleared',
       about: 'Version {v} · read-only from the sheet'
     }
   };
@@ -1093,7 +1296,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       try { localStorage.setItem(LS.cache, JSON.stringify(meta)); } catch (e) { /* quota: keep in memory */ }
       if (opts.src) localStorage.setItem(LS.src, src);
       index = res.index; dataMeta = meta; dataState = 'fresh'; dataError = '';
-      if (scanFilter) scanFilter.reset();
+      tracker.clearResults();
       hideBanner(); updateDataChip(); renderResult(); updateHint(); kick();
       return true;
     }, function (e) {
@@ -1129,7 +1332,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
 
   // ---------- results ----------
-  var current = null;   // {code, found, locs}
   function locList(locs) {
     return el('ul', { class: 'locs' }, locs.map(function (x) {
       return el('li', { class: 'loc' }, [el('span', { class: 'loc-code', text: x.loc }), el('span', { class: 'loc-dept', text: x.dept || '' })]);
@@ -1162,36 +1364,34 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     s.innerHTML = '<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/>';
     return s;
   }
+  // live results come from the region tracker: one entry per confirmed code, each headed by its own code,
+  // closest to the middle of the picture first; dimmed "previous scan" after 3 s unseen, gone after 12 s
+  var shownSig = '';
   function renderResult() {
-    var sh = $('sheet');
-    if (!current) { sh.hidden = true; sh.textContent = ''; layout(); return; }
+    var sh = $('sheet'), list = tracker.visible(Date.now());
+    shownSig = list.map(function (r) { return r.code + (r.stale ? 's' : '') + r.found; }).join(',');
     sh.textContent = '';
-    var stale = !!current.stale;
-    sh.classList.toggle('stale', stale);
-    if (stale) sh.appendChild(el('div', { class: 'stale-label', text: t('staleLabel') }));
-    sh.appendChild(resultNode(current.code, { close: clearResult }));
-    sh.hidden = false; if (!stale) sh.scrollTop = 0;
+    if (!list.length || !index) { sh.hidden = true; layout(); return; }
+    list.forEach(function (r, i) {
+      var entry = el('div', { class: 'entry' + (r.stale ? ' stale' : '') });
+      if (r.stale) entry.appendChild(el('div', { class: 'stale-label', text: t('staleLabel') }));
+      entry.appendChild(resultNode(r.code, i === 0 ? { close: clearResult } : null));
+      sh.appendChild(entry);
+    });
+    sh.hidden = false;
     layout();
-  }
-  function showResult(code, found) {
-    var isNew = !current || current.code !== code;
-    current = { code: code, found: found, seenAt: Date.now(), stale: false };
-    renderResult();
-    if (isNew) {
-      if (navigator.vibrate) try { navigator.vibrate(found ? 60 : [30, 60, 30]); } catch (e) { /* ignore */ }
-      var a = $('aim'); a.classList.add('hit'); setTimeout(function () { a.classList.remove('hit'); }, 600);
+    var fresh = list.filter(function (r) { return r.isNew; });
+    if (fresh.length) {
+      fresh.forEach(function (r) { r.isNew = false; });
+      if (navigator.vibrate) try { navigator.vibrate(fresh[0].found ? 60 : [30, 60, 30]); } catch (e) { /* ignore */ }
+      sh.scrollTop = 0;
     }
   }
-  function clearResult() { current = null; if (scanFilter) scanFilter.reset(); renderResult(); }
-  // A live result whose code is no longer being read: dim it after 3 s ("previous scan"), remove it after 12 s,
-  // so item A's location never sits on screen while the camera looks at an unreadable item B.
-  var STALE_MS = 3000, CLEAR_MS = 12000;
+  function clearResult() { tracker.clearResults(); renderResult(); }
   function checkStale() {
-    if (!current) return;
-    var age = Date.now() - current.seenAt;
-    if (age > CLEAR_MS) { clearResult(); return; }
-    var stale = age > STALE_MS;
-    if (stale !== !!current.stale) { current.stale = stale; renderResult(); }
+    var list = tracker.visible(Date.now());
+    var sig = list.map(function (r) { return r.code + (r.stale ? 's' : '') + r.found; }).join(',');
+    if (sig !== shownSig) renderResult();
   }
   setInterval(checkStale, 500);
   function renderScaleDemo() {
@@ -1202,23 +1402,35 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
 
   // ---------- layout: aiming box sits between the top bar and the result sheet ----------
-  // The box stays put (moving it while someone aims would be annoying); the result sheet gets the space below it
-  // and scrolls when there are many locations.
   function layout() {
     var W = window.innerWidth, H = window.innerHeight;
-    var top = $('topbar').getBoundingClientRect().bottom + 14;
-    var bw = Math.min(W * APP_OCR.box[0], 560), bh = bw * APP_OCR.box[1] / APP_OCR.box[0];
-    if (top + bh > H * 0.55) { bh = Math.max(120, H * 0.55 - top); bw = bh * APP_OCR.box[0] / APP_OCR.box[1]; }
-    var y = Math.max(top, Math.min(H * 0.12, H - bh - 300));
-    var a = $('aim');
-    a.style.width = bw + 'px'; a.style.height = bh + 'px'; a.style.left = (W - bw) / 2 + 'px'; a.style.top = y + 'px';
-    $('hint').style.top = (y + bh + 10) + 'px';
-    $('debug').style.top = (y + bh + 64) + 'px';
-    // sheet: header + about 3.5 location rows (scaled), never over the hint under the box
+    var top = $('topbar').getBoundingClientRect().bottom + 12;
+    $('hint').style.top = top + 'px';
+    $('debug').style.top = (top + 52) + 'px';
+    var ov = $('overlay'), dpr = window.devicePixelRatio || 1;
+    if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
     var s = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s')) || 1;
     var actionsH = $('actions').getBoundingClientRect().height;
-    var room = H - actionsH - (y + bh + 56);
-    $('sheet').style.maxHeight = Math.max(140, Math.min(room, 245 * s, H * 0.5)) + 'px';
+    $('sheet').style.maxHeight = Math.max(140, Math.min(H - actionsH - top - 60, 290 * s, H * 0.5)) + 'px';
+  }
+  // thin outline around the label(s) being read; green = a code from it is on the card
+  function drawOverlay(reading) {
+    var ov = $('overlay'), cx = ov.getContext('2d'), dpr = window.devicePixelRatio || 1, W = ov.width / dpr, H = ov.height / dpr;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+    if (!scanning) return;
+    var now = Date.now(), res = tracker.visible(now);
+    var shown = tracker.tracks.filter(function (t) { return tracker.frame - t.seen <= 1; });
+    if (reading && reading.kind === 'center') shown.push(reading);
+    shown.forEach(function (t) {
+      var b = t.box, ok = res.some(function (r) { return r.trackId === t.id && !r.stale && r.found; });
+      var x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
+      cx.lineWidth = t === reading ? 2.5 : 1.5;
+      cx.strokeStyle = ok ? '#3ddc84' : t === reading ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.55)';
+      cx.setLineDash(t.kind === 'center' ? [6, 5] : []);
+      cx.beginPath();
+      if (cx.roundRect) cx.roundRect(x, y, w, h, 8); else cx.rect(x, y, w, h);
+      cx.stroke();
+    });
   }
 
   // ---------- OCR engine (tesseract.js, one worker, lazy) ----------
@@ -1262,8 +1474,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
     try {
-      var src = $('core').textContent + '\n' + 'var last=null;onmessage=function(ev){var m=ev.data,r;try{' +
-        'if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
+      var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
+        'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
+        'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
         'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
         'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
         'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
@@ -1275,11 +1488,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       return w;
     } catch (e) { return false; }
   }
-  var inlineLast = null;
+  var inlineLast = null, inlinePrevThumb = null;
   function prepCall(msg, transfer) {
     if (prep === null) prep = makePrepWorker();
     if (!prep) {                                // no Worker support: same code on the main thread
       try {
+        if (msg.op === 'detect') { var th = Core.thumb(msg.img); if (Core.thumbDiff(th, inlinePrevThumb) <= 4) return Promise.resolve({ same: true }); inlinePrevThumb = th; return Promise.resolve({ regions: Core.detectRegions(msg.img) }); }
         if (msg.op === 'pre') { inlineLast = Core.preprocess(msg.img, msg.opt); return Promise.resolve({ skipped: !!inlineLast.skipped, sharpness: inlineLast.sharpness, boxes: inlineLast.boxes || [] }); }
         var p = Core.prepareRotation(inlineLast, msg.angle), n = p.width * p.height, rgba = new Uint8ClampedArray(n * 4);
         for (var i = 0, j = 0; i < n; i++, j += 4) { rgba[j] = rgba[j + 1] = rgba[j + 2] = p.data[i]; rgba[j + 3] = 255; }
@@ -1301,8 +1515,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
   // ---------- camera + live loop ----------
   var lastCamError = null, stream = null, track = null, camErrorKind = null, scanning = false, loopTimer = null;
-  var scanFilter = new Core.ScanFilter({ windowSize: 4, need: 2 });
-  var sched = new Core.LiveScheduler();
+  var tracker = new Core.RegionTracker();
+  var det = document.createElement('canvas'), detCtx = det.getContext('2d', { willReadFrequently: true }), DET_W = 448;
+  var scanStartAt = 0;
   var grab = document.createElement('canvas'), grabCtx = grab.getContext('2d', { willReadFrequently: true });
   var lastCodeLikeAt = Date.now(), frameInFlight = false;
   // Slow phone? Feed OCR a smaller picture (864 -> 704 px long side, ~1.5x faster) and go back when it is fast.
@@ -1311,6 +1526,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     frameTimes.push(ms); if (frameTimes.length > 4) frameTimes.shift();
     if (frameTimes.length < 4) return;
     var avg = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
+    tracker.staleMs = 4 * avg; tracker.clearMs = 8 * avg;   // dim / remove after 3 s / 12 s, or 4 / 8 frames if slower
     if (avg > 2200 && outSide > 704) { outSide = 704; frameTimes = []; }
     else if (avg < 900 && outSide < APP_OCR.outSide) { outSide = APP_OCR.outSide; frameTimes = []; }
   }
@@ -1331,7 +1547,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }).then(function () {
       setupTorch();
       try { var caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); } catch (e) { /* ignore */ }
-      scanning = true; updateHint(); kick();
+      scanning = true; scanStartAt = Date.now(); lastCodeLikeAt = Date.now(); updateHint(); kick();
+      var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
+      UsageLog.session({ version: VERSION, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
+        camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
+        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
@@ -1363,59 +1583,91 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     else if (ocrState === 'loading') h.textContent = t('hintEngine', { p: ocrProgress });
     else if (ocrState === 'failed') h.textContent = t('hintEngineFail');
     else if (!scanning) h.textContent = t('hintPaused');
-    else h.textContent = Date.now() - lastCodeLikeAt > 8000 ? t('hintSmall') : t('hintAim');
+    else if (Date.now() - scanStartAt < 6000) h.textContent = t('hintAim');
+    else if (Date.now() - lastCodeLikeAt > 10000) h.textContent = t('hintSmall');
+    else h.hidden = true;
   }
   function kick() { clearTimeout(loopTimer); loopTimer = setTimeout(tick, 30); }
-  // where the aiming box is, in video pixels (the video is shown with object-fit: cover)
-  function boxInVideo(zoom) {
+  // the part of the camera picture that is visible on screen (the video is shown with object-fit: cover), in video pixels
+  function visibleRect() {
     var v = $('video'), vw = v.videoWidth, vh = v.videoHeight;
     if (!vw || !vh) return null;
     var W = v.clientWidth, H = v.clientHeight, sc = Math.max(W / vw, H / vh);
-    var ox = (W - vw * sc) / 2, oy = (H - vh * sc) / 2;
-    var r = $('aim').getBoundingClientRect(), vr = v.getBoundingClientRect();
-    var x = (r.left - vr.left - ox) / sc, y = (r.top - vr.top - oy) / sc, w = r.width / sc, h = r.height / sc;
-    var zw = w / zoom, zh = h / zoom; x += (w - zw) / 2; y += (h - zh) / 2;
-    x = Math.max(0, Math.min(vw - zw, x)); y = Math.max(0, Math.min(vh - zh, y));
-    return { x: x, y: y, w: Math.min(zw, vw), h: Math.min(zh, vh) };
+    var w = W / sc, h = H / sc;
+    return { x: (vw - w) / 2, y: (vh - h) / 2, w: w, h: h };
   }
+  // One frame: look for labels on a small copy of the visible picture, pick one region, read it at full resolution.
   function tick() {
     if (frameInFlight) return;                 // exactly one scan loop: the frame in flight schedules the next tick
-    if (!scanning || document.hidden || overlayOpen() || !index) { updateHint(); return; }
+    if (!scanning || document.hidden || overlayOpen() || !index) { updateHint(); drawOverlay(null); return; }
     if (ocrState !== 'ready') { if (ocrState === 'idle') initOCR().catch(function () {}); return; }
     if (ocrBusy) { loopTimer = setTimeout(tick, 120); return; }
-    var view = sched.nextView(), b = boxInVideo(view.zoom);
-    if (!b) { loopTimer = setTimeout(tick, 150); return; }
-    var s = outSide / Math.max(b.w, b.h), ow = Math.round(b.w * s), oh = Math.round(b.h * s);
-    grab.width = ow; grab.height = oh;
-    grabCtx.imageSmoothingQuality = 'high';
-    grabCtx.drawImage($('video'), b.x, b.y, b.w, b.h, 0, 0, ow, oh);
-    var img = grabCtx.getImageData(0, 0, ow, oh);
-    var angle, t0 = performance.now();
+    var V = visibleRect();
+    if (!V) { loopTimer = setTimeout(tick, 150); return; }
+    var video = $('video');
+    tracker.setAspect(V.w / V.h);
+    var dw = DET_W, dh = Math.round(DET_W * V.h / V.w);
+    det.width = dw; det.height = dh;
+    detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
+    var dimg = detCtx.getImageData(0, 0, dw, dh);
+    var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
-    $('aim').classList.add('busy');
-    prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, minSharpness: sched.minSharpness(view) } }, [img.data.buffer])
+    prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer])
+      .then(function (d) {
+        tm.search = performance.now() - t0;
+        tracker.update(d.same ? null : d.regions);
+        fl.regions = d.same ? 'same' : d.regions.length;
+        track = tracker.pick(); view = track.sched.nextView();
+        var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
+        var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
+        var s = Core.cropScale(track.kind === 'center' ? null : b, zw, zh, V.w, outSide), ow = Math.max(16, Math.round(zw * s)), oh = Math.max(16, Math.round(zh * s));
+        grab.width = ow; grab.height = oh;
+        grabCtx.imageSmoothingQuality = 'high';
+        grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);      // full-resolution crop of that region
+        var img = grabCtx.getImageData(0, 0, ow, oh);
+        fl.region = track.kind === 'center' ? 'center' : track.id; fl.crop = [Math.round(zw), Math.round(zh)]; fl.ocrSize = [ow, oh];
+        fl.view = view.mode + view.offset + (view.flat ? 'f' : '') + 'x' + view.zoom;
+        tm.p0 = performance.now();
+        drawOverlay(track);
+        return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) } }, [img.data.buffer]);
+      })
       .then(function (pre) {
-        sched.noteSharpness(view, pre.sharpness, pre.skipped);
-        if (pre.skipped) { debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
-        angle = sched.next(pre.boxes).angle;
+        track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
+        fl.sharp = pre.sharpness;
+        if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
+        angle = track.sched.next(pre.boxes).angle; fl.angle = angle;
         return prepCall({ op: 'rot', angle: angle });
       })
-      .then(function (r) { return r ? recognize(toCanvas(r)) : null; })
+      .then(function (r) {
+        if (!r) return null;
+        var c = toCanvas(r);
+        tm.prep = performance.now() - tm.p0; tm.o0 = performance.now();
+        if (UsageLog.cropsOn()) ocrCanvas2 = c;
+        c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 };   // read by the UI test's OCR stand-in
+        return recognize(c);
+      })
       .then(function (res) {
         if (!res) return;
+        tm.ocr = performance.now() - tm.o0;
         noteFrameTime(performance.now() - t0);
         var cands = Core.extractCandidates(res.lines, index);
-        sched.report(angle, cands, res.lines);
-        if (cands.length || Core.looksPromising(res.lines)) lastCodeLikeAt = Date.now();
-        if (current && cands.some(function (c) { return c.code === current.code && c.cls !== 'fuzzy'; })) { current.seenAt = Date.now(); if (current.stale) { current.stale = false; renderResult(); } }
-        var out = scanFilter.push(cands);
-        debug(Math.round(performance.now() - t0) + 'ms ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 90) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
-        if (out.changed && out.result) showResult(out.result.code, out.result.found);
+        var codeLike = cands.length > 0 || Core.looksPromising(res.lines);
+        if (codeLike) lastCodeLikeAt = Date.now();
+        var changed = tracker.report(track, angle, cands, res.lines, Date.now());
+        fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
+        fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
+        fl.codeLike = codeLike;
+        if (changed) fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); });
+        debug(Math.round(performance.now() - t0) + 'ms region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
+        if (changed) renderResult();
       })
-      .catch(function (e) { console.warn('frame failed', e); })
+      .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
+        fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
+        fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
+        UsageLog.frame(fl, ocrCanvas2);
         frameInFlight = false;
-        $('aim').classList.remove('busy');
+        drawOverlay(null);
         updateHint();
         // idle for a while (nothing code-like in view) -> slow down to save battery
         var idle = Date.now() - lastCodeLikeAt > 20000;
@@ -1423,6 +1675,108 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       });
   }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
+
+  // ---------- usage log (on this phone only; nothing is sent anywhere unless the user shares the file) ----------
+  // IndexedDB "sheba-log": store "entries" ({type: 'session' | 'frame' | 'scan', ...}), store "crops" (small JPEGs,
+  // only when "save crop images" is on). Capped: last 5,000 entries, last 150 crop images (~5 MB together).
+  // A "scan" = from the first frame with code-like text until a code is shown (or 12 s without one).
+  var UsageLog = (function () {
+    var MAX_ENTRIES = 5000, MAX_CROPS = 150, dbp = null, writes = 0, scan = null;
+    function db() {
+      if (dbp) return dbp;
+      dbp = new Promise(function (res, rej) {
+        if (!window.indexedDB) return rej(new Error('no IndexedDB'));
+        var rq = indexedDB.open('sheba-log', 1);
+        rq.onupgradeneeded = function () { var d = rq.result; d.createObjectStore('entries', { keyPath: 'id', autoIncrement: true }); d.createObjectStore('crops', { keyPath: 'id', autoIncrement: true }); };
+        rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { rej(rq.error); };
+      });
+      dbp.catch(function () { dbp = null; });
+      return dbp;
+    }
+    function put(store, obj) {
+      return db().then(function (d) {
+        return new Promise(function (res) {
+          var tx = d.transaction(store, 'readwrite'); tx.objectStore(store).add(obj);
+          tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); };
+        });
+      }).then(function () { if (++writes % 50 === 0) trim(); }).catch(function () { /* logging must never break scanning */ });
+    }
+    function trimStore(d, store, max) {
+      return new Promise(function (res) {
+        var tx = d.transaction(store, 'readwrite'), os = tx.objectStore(store), cq = os.count();
+        cq.onsuccess = function () {
+          var extra = cq.result - max; if (extra <= 0) return;
+          os.openCursor().onsuccess = function (e) { var c = e.target.result; if (c && extra-- > 0) { c.delete(); c.continue(); } };
+        };
+        tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); };
+      });
+    }
+    function trim() { return db().then(function (d) { return trimStore(d, 'entries', MAX_ENTRIES).then(function () { return trimStore(d, 'crops', MAX_CROPS); }); }).catch(function () {}); }
+    function all(store) {
+      return db().then(function (d) {
+        return new Promise(function (res) { var out = [], tx = d.transaction(store, 'readonly'); tx.objectStore(store).openCursor().onsuccess = function (e) { var c = e.target.result; if (c) { out.push(c.value); c.continue(); } else res(out); }; });
+      });
+    }
+    function endScan(resultCode) {
+      if (!scan) return;
+      var s2 = scan; scan = null;
+      put('entries', { type: 'scan', t: s2.start, msToResult: resultCode ? Date.now() - s2.start : null, result: resultCode || null,
+        frames: s2.frames, wasted: s2.wasted });
+    }
+    return {
+      cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
+      session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
+      frame: function (f, canvas) {
+        f.type = 'frame';
+        // scan bookkeeping: why a frame did not lead to a result
+        if (!scan && f.codeLike) scan = { start: f.t, frames: 0, wasted: {} };
+        if (scan) {
+          scan.frames++;
+          var why = f.newResult ? null : f.blurSkipped ? 'blur' : f.error ? 'error' : !f.text ? 'noText' : !f.codeLike ? 'noCodeLikeText' : !f.cands.length ? 'codeLikeButNoCandidate' : 'candidateNotShown';
+          if (why) scan.wasted[why] = (scan.wasted[why] || 0) + 1;
+          if (f.newResult && f.newResult.length) endScan(f.newResult.join(','));
+          else if (Date.now() - scan.start > 12000) endScan(null);
+        }
+        if (canvas) {
+          try {
+            var sc = Math.min(1, 320 / Math.max(canvas.width, canvas.height)), c2 = document.createElement('canvas');
+            c2.width = Math.round(canvas.width * sc); c2.height = Math.round(canvas.height * sc);
+            c2.getContext('2d').drawImage(canvas, 0, 0, c2.width, c2.height);
+            f.crop = true; put('crops', { t: f.t, jpeg: c2.toDataURL('image/jpeg', 0.6) });
+          } catch (e) { /* ignore */ }
+        }
+        put('entries', f);
+      },
+      stats: function () {
+        return Promise.all([all('entries'), all('crops')]).then(function (r) {
+          var bytes = JSON.stringify(r[0]).length + r[1].reduce(function (a, c) { return a + c.jpeg.length; }, 0);
+          return { entries: r[0].length, crops: r[1].length, bytes: bytes };
+        }).catch(function () { return { entries: 0, crops: 0, bytes: 0 }; });
+      },
+      exportJSON: function () {
+        return Promise.all([all('entries'), all('crops')]).then(function (r) {
+          return JSON.stringify({ app: 'Sheba Scanner', version: VERSION, exportedAt: new Date().toISOString(), entries: r[0], crops: r[1] });
+        });
+      },
+      clear: function () {
+        scan = null;
+        return db().then(function (d) { return new Promise(function (res) { var tx = d.transaction(['entries', 'crops'], 'readwrite'); tx.objectStore('entries').clear(); tx.objectStore('crops').clear(); tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); }; }); });
+      }
+    };
+  })();
+  function showLogSize() {
+    UsageLog.stats().then(function (s2) { $('logInfo').textContent = t('logSize', { n: s2.entries, c: s2.crops, kb: Math.round(s2.bytes / 1024) }); });
+  }
+  function shareLog() {
+    UsageLog.exportJSON().then(function (json) {
+      // .txt / text/plain: Chrome's share sheet refuses .json files (the content is still JSON)
+      var name = 'sheba-log-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
+      var file = null; try { file = new File([json], name, { type: 'text/plain' }); } catch (e) { /* old browser */ }
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name }).catch(function () {});
+      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'text/plain' })); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+  }
 
   // ---------- manual lookup ----------
   function openManual(code) {
@@ -1517,6 +1871,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function openSettings() {
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
+    $('logCropsToggle').checked = UsageLog.cropsOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
   }
   function closeSettings() { $('settings').hidden = true; kick(); }
@@ -1563,8 +1918,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('srcSave').onclick = function () { saveSource($('srcInput'), $('srcStatus')); };
     $('btnRefresh').onclick = function () { var st = $('srcStatus'); st.className = 'status'; st.textContent = t('dataLoading'); refreshData({ quiet: true }).then(function () { st.className = 'status ok'; st.textContent = t('loadedOk', { n: index.codeCount }); }, function (e) { st.className = 'status bad'; st.textContent = t('loadFailedNoData', { e: errText(e) }); }); };
     $('btnShare').onclick = shareLink;
+    $('btnShareLog').onclick = shareLog;
+    $('btnClearLog').onclick = function () { UsageLog.clear().then(function () { showLogSize(); toast(t('logCleared')); }); };
+    $('logCropsToggle').onchange = function () { localStorage.setItem(LS.logCrops, this.checked ? '1' : '0'); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
-    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); index = null; dataMeta = null; dataState = 'none'; current = null; renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
+    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); index = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
     $('setupSave').onclick = function () { saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); }); };
     $('btnManual').onclick = function () { openManual(''); };
     $('manualClose').onclick = function () { $('manual').hidden = true; kick(); };
@@ -1596,7 +1954,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (navigator.onLine) refreshData().catch(function () {}); else showDataBanner();
     startAfterSetup();
   }
-  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, current: current, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
+  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, results: tracker.visible(Date.now()).map(function (r) { return { code: r.code, found: r.found, stale: r.stale, track: r.trackId }; }), tracks: tracker.tracks.length, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
   boot();
 })();
 </script>

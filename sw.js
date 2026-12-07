@@ -2,7 +2,7 @@
 //  - app files (index.html, manifest, icons): network first, cached copy when offline
 //  - pinned OCR engine files from cdn.jsdelivr.net (exact versions, never change): cache first
 //  - the sheet data is NOT cached here (the app keeps its own copy with a timestamp)
-const APP_CACHE = 'sheba-app-v1';
+const APP_CACHE = 'sheba-app-v3';
 const CDN_CACHE = 'sheba-cdn-v1';
 const APP_FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 

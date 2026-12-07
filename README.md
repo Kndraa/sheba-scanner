@@ -41,13 +41,16 @@ Only send it to the team, because the link lets someone view the sheet.
 
 ## Using it
 
-- Hold the tag so the code is inside the white frame. For small sewn labels, move close enough that the code fills the dashed box in the middle.
+- There's no need to aim. Point the camera at the tag or label. The app finds the labels in the picture on its own and draws a thin outline around the one it is reading. The outline turns green once that label's code is confirmed.
+- With small sewn labels, move the phone closer. If the app finds no label, it reads the middle of the picture, zoomed in.
 - The tag can be sideways or upside down.
-- The app only shows a location after it has read the same code twice. That takes a second or two, and it means it won't show a wrong location because of one bad read.
-- The result stays on screen until a different code is read. Tap ✕ to clear it.
+- The app shows a location as soon as it reads a code that is in the table, and it always shows the newest code it read. That makes it fast, but a bad read can briefly show the wrong item. **Always check that the big code on the card matches the tag.**
+- A code that is in the table always wins over one that isn't. A code that is not in the table shows as "Not in the storage table", together with the code itself.
+- If two tags are in view, both are listed. Each one shows its own code above its locations, and the one nearest the middle comes first.
+- A result fades and is marked "previous scan" after 3 seconds without being read. It disappears after 12 seconds. Tap ✕ to clear it straight away.
 - If a code isn't in the table, you'll see **"Not in the storage table"**, plus any similar codes. Check those against the tag.
 - Other options are **Upload photo** (you can pick several photos) and **Type code**.
-- ⚙ Settings has the language, result card size (75–150%), data source, refresh, theme and the coworker link. The data chip at the top shows when the data was last updated. Tap it to open settings.
+- ⚙ Settings has the language, result card size (75–150%), data source, refresh, theme, the coworker link, and the **usage log**. The usage log is a record of how scanning went: speed, what was read, and what was shown. It stays on the phone and is never sent anywhere by itself. **Share log** makes a file you can send (`.txt`, with JSON inside). **Clear log** deletes it. "Save small images" is off by default. The log keeps about the last 5,000 frames. The data chip at the top shows when the data was last updated. Tap it to open settings.
 - The torch button appears if the phone supports it.
 
 ## Files
@@ -65,7 +68,7 @@ Only send it to the team, because the link lets someone view the sheet.
 Run these from the project folder, the one that contains `site/` and `tests/`.
 
 
-- `node tests/run_logic_tests.js`: tests the logic (sheet parsing, code reading rules, the "read twice" filter) against a copy of the real sheet.
+- `node tests/run_logic_tests.js`: tests the logic (sheet parsing, code reading rules, the "latest read wins" rule) against a copy of the real sheet.
 - `NODE_PATH=/opt/npm-tools/node_modules node tests/ocr_eval.js`: runs the app's real image preparation and reading rules on the 10 example photos. It uses the tesseract command-line tool with the same settings as the app. Results are in `tests/ocr_results_app.txt`.
 - `node tests/ui_test.js`: opens the app in headless Chrome on a 390×844 phone screen with a fake camera and a stand-in text reader. Screenshots are in `tests/screenshots/`.
 
