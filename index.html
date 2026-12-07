@@ -1,0 +1,1604 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>Sheba Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#f4f5f7; --fg:#111318; --muted:#5b6170; --card:#ffffff; --line:#dfe2e8; --accent:#1565d8; --accent-fg:#fff;
+  --ok:#0f7b3f; --warn:#a15c00; --bad:#b3261e; --chip:#ffffffd9; --shadow:0 -6px 24px rgba(0,0,0,.25);
+  --s:1; /* result card scale, set from settings */
+  --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
+}
+@media (prefers-color-scheme:dark){ :root:not([data-theme=light]){
+  --bg:#0f1115; --fg:#f2f3f5; --muted:#a3a9b6; --card:#1b1e24; --line:#2f343d; --accent:#5b9dff; --accent-fg:#0b1220;
+  --ok:#4cc27e; --warn:#f0b44c; --bad:#ff7a70; --chip:#1b1e24e0; }}
+:root[data-theme=dark]{
+  --bg:#0f1115; --fg:#f2f3f5; --muted:#a3a9b6; --card:#1b1e24; --line:#2f343d; --accent:#5b9dff; --accent-fg:#0b1220;
+  --ok:#4cc27e; --warn:#f0b44c; --bad:#ff7a70; --chip:#1b1e24e0; }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Hebrew",Arial,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+.ltr{direction:ltr;unicode-bidi:isolate}
+/* ---------- camera screen ---------- */
+#app{position:fixed;inset:0;overflow:hidden;background:#000}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#aim{position:absolute;left:10%;width:80%;border-radius:14px;box-shadow:0 0 0 200vmax rgba(0,0,0,.42);pointer-events:none;transition:border-color .2s}
+#aim::before,#aim::after{content:"";position:absolute;inset:-3px;border:3px solid rgba(255,255,255,.95);border-radius:16px;
+  -webkit-mask:linear-gradient(#000 0 0) top/100% 22% no-repeat,linear-gradient(#000 0 0) bottom/100% 22% no-repeat;
+          mask:linear-gradient(#000 0 0) top/100% 22% no-repeat,linear-gradient(#000 0 0) bottom/100% 22% no-repeat}
+#aim::after{-webkit-mask:linear-gradient(#000 0 0) left/16% 100% no-repeat,linear-gradient(#000 0 0) right/16% 100% no-repeat;
+          mask:linear-gradient(#000 0 0) left/16% 100% no-repeat,linear-gradient(#000 0 0) right/16% 100% no-repeat}
+#aim.hit::before,#aim.hit::after{border-color:#3ddc84}
+#aimCenter{position:absolute;left:31.25%;top:31.25%;width:37.5%;height:37.5%;border:1.5px dashed rgba(255,255,255,.55);border-radius:8px}
+#aim.busy #aimCenter{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{border-color:rgba(255,255,255,.15)}}
+#topbar{position:absolute;top:calc(var(--safe-t) + 8px);left:8px;right:8px;display:flex;align-items:center;gap:8px;direction:ltr}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:18px;border:0;background:var(--chip);color:var(--fg);font-size:14px;backdrop-filter:blur(8px);box-shadow:0 1px 4px rgba(0,0,0,.2);max-width:calc(100% - 120px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+.chip.ok .dot{background:var(--ok)} .chip.warn .dot{background:var(--warn)} .chip.bad .dot{background:var(--bad)}
+.iconbtn{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;border-radius:22px;background:var(--chip);color:var(--fg);backdrop-filter:blur(8px);box-shadow:0 1px 4px rgba(0,0,0,.2);padding:0}
+.iconbtn svg{width:24px;height:24px}
+.iconbtn[aria-pressed=true]{background:#ffd54a;color:#1a1400}
+.spacer{flex:1}
+#hint{position:absolute;left:50%;transform:translateX(-50%);max-width:88%;padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font-size:15px;text-align:center;pointer-events:none}
+#banner{position:absolute;top:calc(var(--safe-t) + 60px);left:8px;right:8px;padding:10px 14px;border-radius:12px;background:var(--card);color:var(--fg);font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.3);border-inline-start:5px solid var(--warn)}
+#banner.bad{border-inline-start-color:var(--bad)}
+#banner{display:flex;align-items:center;gap:10px} #banner button{flex:none;min-height:40px}
+#camMsg{position:absolute;left:6%;right:6%;top:24%;padding:18px;border-radius:16px;background:var(--card);color:var(--fg);text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+#camMsg h2{margin:0 0 6px;font-size:19px}
+#camMsg p{margin:6px 0;color:var(--muted);font-size:15px}
+/* bottom: result sheet + action bar */
+#bottom{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;pointer-events:none}
+#bottom>*{pointer-events:auto}
+#sheet{margin:0;background:var(--card);color:var(--fg);border-radius:calc(18px * var(--s)) calc(18px * var(--s)) 0 0;box-shadow:var(--shadow);max-height:min(46vh, 46dvh);overflow:auto;overscroll-behavior:contain;padding:calc(12px * var(--s)) calc(18px * var(--s)) calc(8px * var(--s))}
+.card-head{display:flex;align-items:center;gap:8px;min-height:calc(28px * var(--s))}
+.card-code{font-size:calc(20px * var(--s));font-weight:700;color:var(--fg);letter-spacing:.04em}
+.card-tag{font-size:calc(12px * var(--s));padding:calc(2px * var(--s)) calc(8px * var(--s));border-radius:999px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);font-weight:600}
+.card-tag.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.card-close{margin-inline-start:auto;width:44px;height:44px;border:0;background:none;color:var(--muted);display:grid;place-items:center;border-radius:22px;margin-inline-end:-10px}
+.locs{list-style:none;margin:calc(2px * var(--s)) 0 0;padding:0}
+.loc{display:flex;align-items:baseline;gap:calc(12px * var(--s));padding:calc(6px * var(--s)) 0;border-top:1px solid var(--line)}
+.loc:first-child{border-top:0}
+.loc-code{font-size:calc(36px * var(--s));font-weight:800;line-height:1.1;letter-spacing:.01em;direction:ltr;unicode-bidi:isolate;white-space:nowrap}
+.loc-dept{font-size:calc(16px * var(--s));color:var(--muted)}
+.notfound{font-size:calc(30px * var(--s));font-weight:800;margin:0 0 calc(2px * var(--s));text-align:start}
+.sub{font-size:calc(14px * var(--s));color:var(--muted);margin:calc(4px * var(--s)) 0}
+.sugg{display:flex;flex-wrap:wrap;gap:8px;margin:calc(6px * var(--s)) 0}
+.sugg button{min-height:40px;padding:4px 14px;border-radius:20px;border:1px solid var(--line);background:var(--bg);font-size:calc(15px * var(--s));font-weight:600;direction:ltr}
+#sheet.stale>:not(.stale-label){opacity:.4}
+.stale-label{font-size:calc(14px * var(--s));font-weight:700;color:var(--warn);margin-bottom:calc(2px * var(--s))}
+#actions{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-b));background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
+.bigbtn{flex:1;min-height:54px;border-radius:14px;border:0;background:rgba(255,255,255,.94);color:#111;font-size:17px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:8px}
+.bigbtn svg{width:22px;height:22px}
+/* ---------- overlay pages ---------- */
+.page{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--fg);overflow:auto;-webkit-overflow-scrolling:touch}
+.page-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:calc(var(--safe-t) + 8px) 8px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
+.page-head h1{flex:1;margin:0;font-size:20px}
+.page-body{padding:14px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
+.page .iconbtn{background:transparent;box-shadow:none;backdrop-filter:none}
+section.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 14px 16px;margin:0 0 14px}
+section.box h2{font-size:17px;margin:0 0 8px}
+label.lbl{display:block;font-size:14px;color:var(--muted);margin:10px 0 6px}
+input.txt{width:100%;min-height:50px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:16px}
+input.txt:focus{outline:none;border-color:var(--accent)}
+.btn{min-height:48px;padding:10px 16px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);font-weight:600}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.row .btn{flex:1}
+.seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{flex:1;min-height:46px;border:0;background:transparent;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
+.status{font-size:14px;margin-top:8px;color:var(--muted)}
+.status.bad{color:var(--bad)} .status.ok{color:var(--ok)}
+ol.steps{margin:6px 0 0;padding-inline-start:22px} ol.steps li{margin:6px 0}
+.small{font-size:13px;color:var(--muted)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all;direction:ltr;text-align:left}
+input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
+.preview{border:1px dashed var(--line);border-radius:16px;overflow:hidden;background:#333 linear-gradient(135deg,#444,#222)}
+.preview .demo{background:var(--card);border-radius:calc(18px * var(--s)) calc(18px * var(--s)) 0 0;margin-top:40px;padding:calc(12px * var(--s)) calc(18px * var(--s)) calc(8px * var(--s))}
+/* manual + upload */
+.result-block{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:calc(12px * var(--s)) calc(16px * var(--s));margin:0 0 12px}
+.thumb{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#000}
+.filehead{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.progress{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:8px 0}
+.progress>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+#toast{position:fixed;left:50%;bottom:calc(90px + var(--safe-b));transform:translateX(-50%);z-index:40;background:#222;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;max-width:90%;text-align:center}
+#debug{position:absolute;left:8px;right:8px;font:12px/1.3 ui-monospace,monospace;color:#cfe;background:rgba(0,0,0,.55);padding:4px 6px;border-radius:6px;direction:ltr;text-align:left;pointer-events:none;white-space:pre-wrap;max-height:3.9em;overflow:hidden}
+</style>
+</head>
+<body>
+<div id="app">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="aim" aria-hidden="true"><div id="aimCenter"></div></div>
+  <div id="topbar">
+    <button id="dataChip" class="chip" type="button"><span class="dot"></span><span id="dataChipText"></span></button>
+    <div class="spacer"></div>
+    <button id="btnTorch" class="iconbtn" type="button" aria-pressed="false" hidden data-i18n-aria="torch">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2h8l-1 6H9z"/><path d="M9 8l1 14h4l1-14"/><path d="M12 12v3"/></svg>
+    </button>
+    <button id="btnSettings" class="iconbtn" type="button" data-i18n-aria="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+  <div id="banner" role="status" hidden></div>
+  <div id="hint" role="status"></div>
+  <div id="debug" hidden></div>
+  <div id="camMsg" hidden><h2 id="camMsgTitle"></h2><p id="camMsgText"></p><div class="row" style="justify-content:center"><button id="camRetry" class="btn primary" type="button" data-i18n="retryCamera"></button></div></div>
+  <div id="bottom">
+    <section id="sheet" aria-live="polite" hidden></section>
+    <div id="actions">
+      <button id="btnUpload" class="bigbtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        <span data-i18n="upload"></span></button>
+      <button id="btnManual" class="bigbtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+        <span data-i18n="typeCode"></span></button>
+    </div>
+  </div>
+</div>
+
+<!-- first-run setup -->
+<div id="setup" class="page" hidden>
+  <div class="page-head"><h1 data-i18n="setupTitle"></h1>
+    <div class="seg" style="width:120px"><button type="button" data-lang="he">עב</button><button type="button" data-lang="en">EN</button></div></div>
+  <div class="page-body">
+    <section class="box">
+      <h2 data-i18n="setupWhat"></h2>
+      <ol class="steps"><li data-i18n="step1"></li><li data-i18n="step2"></li><li data-i18n="step3"></li><li data-i18n="step4"></li></ol>
+      <label class="lbl" for="setupInput" data-i18n="sourceLabel"></label>
+      <input id="setupInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+      <div class="row"><button id="setupSave" class="btn primary" type="button" data-i18n="saveLoad"></button></div>
+      <div id="setupStatus" class="status" role="status"></div>
+    </section>
+    <p class="small" data-i18n="setupShareHint"></p>
+  </div>
+</div>
+
+<!-- settings -->
+<div id="settings" class="page" hidden>
+  <div class="page-head">
+    <button id="settingsClose" class="iconbtn" type="button" data-i18n-aria="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h1 data-i18n="settings"></h1>
+  </div>
+  <div class="page-body">
+    <section class="box">
+      <h2 data-i18n="language"></h2>
+      <div class="seg"><button type="button" data-lang="he">עברית</button><button type="button" data-lang="en">English</button></div>
+    </section>
+    <section class="box">
+      <h2 data-i18n="cardSize"></h2>
+      <input id="scale" type="range" min="75" max="150" step="5" value="100" aria-describedby="scaleVal">
+      <div class="small" id="scaleVal"></div>
+      <div class="preview"><div class="demo" id="scaleDemo"></div></div>
+    </section>
+    <section class="box">
+      <h2 data-i18n="dataSource"></h2>
+      <div id="dataInfo" class="status"></div>
+      <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
+      <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+      <div class="small" data-i18n="sourceHelp"></div>
+      <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
+      <div id="srcStatus" class="status" role="status"></div>
+    </section>
+    <section class="box">
+      <h2 data-i18n="shareTitle"></h2>
+      <p class="small" data-i18n="shareHelp"></p>
+      <div class="row"><button id="btnShare" class="btn" type="button" data-i18n="shareBtn"></button></div>
+      <div id="shareOut" class="mono" hidden></div>
+    </section>
+    <section class="box">
+      <h2 data-i18n="theme"></h2>
+      <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
+    </section>
+    <section class="box">
+      <h2 data-i18n="advanced"></h2>
+      <label class="row" style="margin:0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+      <div class="row"><button id="btnClear" class="btn" type="button" data-i18n="clearData"></button></div>
+      <p class="small" id="aboutLine"></p>
+    </section>
+  </div>
+</div>
+
+<!-- manual entry -->
+<div id="manual" class="page" hidden>
+  <div class="page-head">
+    <button id="manualClose" class="iconbtn" type="button" data-i18n-aria="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h1 data-i18n="typeCode"></h1>
+  </div>
+  <div class="page-body">
+    <form id="manualForm" autocomplete="off">
+      <input id="manualInput" class="txt ltr" style="font-size:24px;letter-spacing:.08em;text-transform:uppercase" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="JZ7808" enterkeyhint="search">
+      <div class="row"><button class="btn primary" type="submit" data-i18n="find"></button></div>
+    </form>
+    <div id="manualOut" style="margin-top:14px"></div>
+  </div>
+</div>
+
+<!-- upload results -->
+<div id="uploadPage" class="page" hidden>
+  <div class="page-head">
+    <button id="uploadClose" class="iconbtn" type="button" data-i18n-aria="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h1 data-i18n="uploadTitle"></h1>
+  </div>
+  <div class="page-body">
+    <div id="uploadProgress" hidden><div class="status" id="uploadStatus"></div><div class="progress"><i id="uploadBar"></i></div>
+      <div class="row"><button id="uploadCancel" class="btn" type="button" data-i18n="cancel"></button></div></div>
+    <div id="uploadOut"></div>
+    <div class="row"><button id="uploadMore" class="btn primary" type="button" data-i18n="uploadMore"></button></div>
+  </div>
+</div>
+
+<input id="file" type="file" accept="image/*" multiple hidden>
+<div id="toast" role="status" hidden></div>
+<script id="core">
+/* ===== Pure functions (no DOM). Tested under node: tests/run_logic_tests.js extracts this block. ===== */
+var Core = (function () {
+  'use strict';
+
+  // ---------- sheet data ----------
+  var CODE_RE = /^[A-Z0-9]{2}\d{4}$/;           // what counts as an item code in a sheet cell
+  var INVISIBLE = /[​-‏‪-‮⁦-⁩﻿ ]/g;
+
+  function cleanText(v) {
+    return String(v == null ? '' : v).replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  // "jz7808" -> "JZ7808", "IF9482-S" -> "IF9482", " KK3581 " -> "KK3581", "JZ 7808" -> "JZ7808", "." -> ""
+  function normalizeCode(v) {
+    var s = cleanText(v);
+    if (!s) return '';
+    try { s = s.normalize('NFKC'); } catch (e) { /* old engines */ }
+    s = s.toUpperCase();
+    var m = s.match(/^([A-Z0-9]{6})(?![A-Z0-9])/);      // first 6 alnum, then a separator or end ("-S", " S", "/2")
+    if (m && CODE_RE.test(m[1])) return m[1];
+    var compact = s.replace(/[\s\-_.,]/g, '');
+    if (compact.length === 6 && CODE_RE.test(compact)) return compact;
+    return '';
+  }
+
+  // RFC-4180 CSV parser (quotes, doubled quotes, CRLF, newlines inside quotes)
+  function parseCSV(text) {
+    var rows = [], row = [], field = '', i = 0, q = false, c, n = text.length;
+    if (text.charCodeAt(0) === 0xFEFF) i = 1;
+    for (; i < n; i++) {
+      c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+        else field += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(field); field = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(field); rows.push(row); row = []; field = '';
+      } else field += c;
+    }
+    if (field !== '' || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+
+  // Accepts: published-CSV text, or JSON from apps-script.gs ({rows:[[..]]} / [[..]] / {values:[[..]]}).
+  // Throws Error with .code = 'html' | 'json' | 'apps-script' | 'empty'.
+  function parseData(text) {
+    var t = String(text || '').replace(/^﻿/, '').trim();
+    var err = function (code, msg) { var e = new Error(msg || code); e.code = code; return e; };
+    if (!t) throw err('empty', 'empty response');
+    if (t[0] === '<') throw err('html', 'got a web page instead of data (sheet not published, or Apps Script needs "Anyone" access)');
+    var rows;
+    if (t[0] === '{' || t[0] === '[') {
+      var j;
+      try { j = JSON.parse(t); } catch (e) { throw err('json', 'bad JSON'); }
+      if (j && j.ok === false) throw err('apps-script', j.error || 'script error');
+      rows = Array.isArray(j) ? j : (j.rows || j.values || j.data);
+      if (!Array.isArray(rows)) throw err('json', 'JSON has no rows');
+      rows = rows.map(function (r) { return Array.isArray(r) ? r : (r && typeof r === 'object' ? Object.keys(r).map(function (k) { return r[k]; }) : [r]); });
+    } else {
+      var firstLine = t.slice(0, t.indexOf('\n') < 0 ? t.length : t.indexOf('\n'));
+      rows = (firstLine.indexOf('\t') >= 0 && firstLine.indexOf(',') < 0)
+        ? t.split(/\r?\n/).map(function (l) { return l.split('\t'); })
+        : parseCSV(t);
+    }
+    return rows;
+  }
+
+  // Strip rows to what the app needs (keeps the cache small): trimmed strings, no trailing empties.
+  function compactRows(rows) {
+    return rows.map(function (r) {
+      var out = r.map(cleanText);
+      while (out.length && !out[out.length - 1]) out.pop();
+      return out;
+    });
+  }
+
+  // Column A = location, B = department, C.. = item codes. Header rows and "*" separators skipped.
+  // A location may span several rows (L-003 x3): rows with the same A (or an empty A) continue it,
+  // and an empty department is inherited from the location's first row.
+  function buildIndex(rows) {
+    var byCode = Object.create(null), locs = Object.create(null);
+    var loc = '', dept = '', nCells = 0, skipped = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i] || [];
+      var a = cleanText(r[0]), b = cleanText(r[1]);
+      var rest = r.slice(2);
+      var anyRest = rest.some(function (v) { return cleanText(v); });
+      if (!a && !b && !anyRest) { loc = ''; dept = ''; continue; }          // blank row = section break
+      if (a === '*' || /:$/.test(a) || /:$/.test(b)) continue;               // separators / header row
+      if (a) { if (a !== loc) dept = ''; loc = a; }
+      if (b) dept = b;
+      if (!loc) continue;
+      locs[loc] = dept;
+      for (var k = 0; k < rest.length; k++) {
+        var raw = cleanText(rest[k]);
+        if (!raw) continue;
+        var code = normalizeCode(raw);
+        if (!code) { skipped.push({ row: i + 1, value: raw }); continue; }
+        nCells++;
+        var list = byCode[code] || (byCode[code] = []);
+        if (!list.some(function (x) { return x.loc === loc; })) list.push({ loc: loc, dept: dept });
+      }
+    }
+    // fix departments inherited later (row 1 of a location had no department, a later one did)
+    Object.keys(byCode).forEach(function (c) { byCode[c].forEach(function (x) { if (!x.dept && locs[x.loc]) x.dept = locs[x.loc]; }); });
+    return { byCode: byCode, codeCount: Object.keys(byCode).length, locationCount: Object.keys(locs).length, cellCount: nCells, skipped: skipped };
+  }
+
+  // What the user pasted in settings -> the URL to fetch.
+  //   normal sheet link (…/spreadsheets/d/<ID>/edit…) or a bare ID -> gviz CSV of the "טבלת ביגוד" tab (headers=0)
+  //   "Publish to web" CSV link, Apps Script /exec link, or any other https URL -> used as is
+  var DEFAULT_GID = '1437869156';
+  function sourceToUrl(input) {
+    var s = cleanText(input);
+    if (!s) return null;
+    var m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+    if (m && m[1] !== 'e' && !/\/pub(\?|$|html)/.test(s) && !/\/gviz\/|\/export\?/.test(s)) {
+      return { kind: 'sheet', id: m[1], url: 'https://docs.google.com/spreadsheets/d/' + m[1] + '/gviz/tq?tqx=out:csv&headers=0&gid=' + DEFAULT_GID };
+    }
+    if (/^[a-zA-Z0-9_-]{25,}$/.test(s)) {
+      return { kind: 'sheet', id: s, url: 'https://docs.google.com/spreadsheets/d/' + s + '/gviz/tq?tqx=out:csv&headers=0&gid=' + DEFAULT_GID };
+    }
+    if (/^https:\/\/script\.google(usercontent)?\.com\//.test(s)) return { kind: 'script', url: s };
+    if (/^https:\/\/docs\.google\.com\/spreadsheets\/d\/e\/[^/]+\/pub/.test(s)) return { kind: 'published', url: s };
+    if (/^https?:\/\/\S+$/.test(s)) return { kind: 'url', url: s };
+    return null;
+  }
+
+  function lookup(index, code) { return (index && index.byCode[code]) || null; }
+
+  // codes in the sheet that differ from `code` in exactly one position (for "did you mean")
+  function similarCodes(index, code, max) {
+    var out = [];
+    if (!index || !code) return out;
+    for (var c in index.byCode) {
+      if (c.length !== code.length || c === code) continue;
+      var d = 0;
+      for (var i = 0; i < c.length && d < 2; i++) if (c[i] !== code[i]) d++;
+      if (d === 1) { out.push(c); if (out.length >= (max || 3)) break; }
+    }
+    return out;
+  }
+
+  // ---------- OCR text -> candidate codes ----------
+  // position-aware OCR confusion fixes
+  var TO_LETTER = { '0': 'O', '1': 'I', '5': 'S', '8': 'B', '2': 'Z', '6': 'G' };
+  var TO_DIGIT = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', T: '7', S: '5', B: '8', Z: '2', G: '6' };
+  var STRICT_RE = /^[A-Z]{2}\d{4}$/;
+
+  // returns {code, letterFixes, digitFixes} or null
+  function fixToken(t) {
+    if (t.length !== 6) return null;
+    var out = '', lf = 0, df = 0, ch, i;
+    for (i = 0; i < 2; i++) {
+      ch = t[i];
+      if (ch >= 'A' && ch <= 'Z') out += ch;
+      else if (TO_LETTER[ch]) { out += TO_LETTER[ch]; lf++; }
+      else return null;
+    }
+    for (i = 2; i < 6; i++) {
+      ch = t[i];
+      if (ch >= '0' && ch <= '9') out += ch;
+      else if (TO_DIGIT[ch]) { out += TO_DIGIT[ch]; df++; }
+      else return null;
+    }
+    return { code: out, letterFixes: lf, digitFixes: df };
+  }
+
+  // tesseract TSV output (tesseract.js output {tsv:true} / CLI "tsv") -> lines of {text, conf}
+  function parseTSV(tsv) {
+    var lines = [], key = null, cur = null, rows = String(tsv || '').split('\n');
+    for (var i = 0; i < rows.length; i++) {
+      var c = rows[i].split('\t');
+      if (c[0] !== '5' || c.length < 12) continue;
+      var t = c.slice(11).join(' ').trim();
+      if (!t) continue;
+      var k = c[1] + '.' + c[2] + '.' + c[3] + '.' + c[4];
+      if (k !== key) { cur = []; lines.push(cur); key = k; }
+      cur.push({ text: t, conf: parseFloat(c[10]) });
+    }
+    return lines;
+  }
+  function textToLines(text) {
+    return String(text || '').split(/\n+/).map(function (l) {
+      return l.split(/\s+/).filter(Boolean).map(function (w) { return { text: w, conf: null }; });
+    }).filter(function (l) { return l.length; });
+  }
+  var MIN_CONF = 45;   // tesseract word confidence below this never counts as a clean read
+
+  // Classify OCR text into candidates.
+  //   cls 'strong'  : in sheet, a stand-alone 6-char token, not digit-first, <=2 fixes  -> shown after a repeat read
+  //   cls 'weak'    : in sheet but digit-first / joined / embedded / many fixes          -> needs a repeat read
+  //   cls 'fuzzy'   : one extra char, or one wrong LETTER, away from a sheet code        -> needs a repeat, shown with a warning
+  //   cls 'unknown' : clean LLDDDD token, not in the sheet                               -> "not found" after a repeat
+  // Digits are never fuzzy-matched: neighbouring article numbers (LJ7576 / LJ7577) are different items.
+  // input: OCR text, or lines of {text, conf} from parseTSV (then low-confidence reads are demoted)
+  function extractCandidates(input, index) {
+    var lines = typeof input === 'string' || input == null ? textToLines(input) : input;
+    var found = Object.create(null), out = [];
+    var rank = { strong: 4, weak: 3, fuzzy: 2, unknown: 1 };
+    function push(c) {
+      var prev = found[c.code];
+      if (prev && rank[prev.cls] >= rank[c.cls]) return;
+      if (prev) out[out.indexOf(prev)] = c; else out.push(c);
+      found[c.code] = c;
+    }
+    function fuzzy(raw) {                                   // raw: 6 or 7 chars, no exact sheet hit
+      if (!index) return null;
+      var tries = [], i;
+      if (raw.length === 7) for (i = 0; i < 7; i++) tries.push(raw.slice(0, i) + raw.slice(i + 1));
+      var hits = Object.create(null), n = 0;
+      tries.forEach(function (t) { var f = fixToken(t); if (f && f.letterFixes === 0 && index.byCode[f.code] && !hits[f.code]) { hits[f.code] = 1; n++; } });
+      if (raw.length === 6) {
+        var tail = raw.slice(2).replace(/[OQDUILTSBZG]/g, function (ch) { return TO_DIGIT[ch]; });
+        if (/^\d{4}$/.test(tail)) {
+          var l0 = TO_LETTER[raw[0]] || raw[0], l1 = TO_LETTER[raw[1]] || raw[1];
+          for (var pos = 0; pos < 2; pos++) for (var L = 65; L <= 90; L++) {
+            var cand = (pos === 0 ? String.fromCharCode(L) + l1 : l0 + String.fromCharCode(L)) + tail;
+            if (cand !== l0 + l1 + tail && /^[A-Z]{2}/.test(cand) && index.byCode[cand] && !hits[cand]) { hits[cand] = 1; n++; }
+          }
+        }
+      }
+      return n === 1 ? Object.keys(hits)[0] : null;        // ambiguous -> nothing
+    }
+    function add(raw, kind, conf) {
+      var f = fixToken(raw), code, lf = 0, df = 0;
+      var lowConf = conf != null && conf < MIN_CONF;
+      if (f) { code = f.code; lf = f.letterFixes; df = f.digitFixes; }
+      else if (/^[A-Z]\d{5}$/.test(raw) && kind === 'exact' && index && index.byCode[raw]) code = raw; // old style F35556
+      var digitFirst = /[0-9]/.test(raw[0]);
+      if (code && index && index.byCode[code]) {
+        if (kind === 'embedded' && lf > 0) return;           // windows inside longer tokens: letters must be real letters
+        var strong = kind === 'exact' && !digitFirst && lf + df <= 2 && !lowConf;
+        push({ code: code, raw: raw, cls: strong ? 'strong' : 'weak', kind: kind, fixes: lf + df, inSheet: true, conf: conf });
+        return;
+      }
+      if (kind === 'embedded') return;
+      var fz = (kind === 'exact' || kind === 'long') ? fuzzy(raw) : null;
+      if (fz) { push({ code: fz, raw: raw, cls: 'fuzzy', kind: kind, fixes: 1, inSheet: true, conf: conf }); return; }
+      if (code && kind === 'exact' && !digitFirst && lf === 0 && df <= 1 && !lowConf) push({ code: code, raw: raw, cls: 'unknown', kind: kind, fixes: df, inSheet: false, conf: conf });
+    }
+    for (var li = 0; li < lines.length; li++) {
+      var toks = [];
+      lines[li].forEach(function (w) {
+        String(w.text).toUpperCase().split(/[^A-Z0-9]+/).forEach(function (t) { if (t) toks.push({ t: t, conf: w.conf }); });
+      });
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i].t, cf = toks[i].conf;
+        if (t.length === 6) add(t, 'exact', cf);
+        else if (t.length === 7 || t.length === 8) {           // OCR glued a stray char (edge/border) to the code
+          for (var s = 0; s + 6 <= t.length; s++) add(t.slice(s, s + 6), 'embedded', cf);
+          if (t.length === 7) add(t, 'long', cf);              // or doubled one ("JZ27808")
+        }
+        if (i + 1 < toks.length && t.length >= 2 && t.length <= 4 && t.length + toks[i + 1].t.length === 6) {
+          var c2 = toks[i + 1].conf;                           // "JZ 7808" / "JZ7 808"
+          add(t + toks[i + 1].t, 'joined', cf == null || c2 == null ? cf : Math.min(cf, c2));
+        }
+      }
+    }
+    out.sort(function (a, b) { return rank[b.cls] - rank[a.cls] || a.fixes - b.fixes; });
+    return out;
+  }
+
+  // ---------- live consistency filter ----------
+  // Every code (even a clean sheet hit) must be seen in `need` of the last `windowSize` reads before it is shown.
+  function ScanFilter(opts) {
+    opts = opts || {};
+    this.windowSize = opts.windowSize || 4;
+    this.need = opts.need || 2;
+    this.history = [];
+    this.current = null;
+    this.sheetSeen = Object.create(null);
+  }
+  ScanFilter.prototype.count = function (code) {
+    var n = 0;
+    for (var i = 0; i < this.history.length; i++) if (this.history[i].indexOf(code) >= 0) n++;
+    return n;
+  };
+  // returns {result, changed}; result = {code, found:bool} or null (nothing confident yet).
+  // Rules (user priority: a miss is OK, a wrong location is not):
+  //  - every code must be read in `need` (2) of the last `windowSize` frames before it is shown, even a clean sheet hit;
+  //  - 'fuzzy' reads (one letter off) are never shown as a match, only offered as "did you mean";
+  //  - if two codes one character apart were both read recently, nothing changes until one clearly wins;
+  //  - while the code on screen is still being read, nothing replaces it; "not in table" never replaces a match
+  //    that was seen in the window.
+  ScanFilter.prototype.push = function (cands) {
+    var shown = cands.filter(function (c) { return c.cls !== 'fuzzy'; });
+    this.history.push(shown.map(function (c) { return c.code; }));
+    if (this.history.length > this.windowSize) this.history.shift();
+    var self = this, cur = this.current, pick = null;
+    var curAlive = !!(cur && this.count(cur.code) > 0);
+    if (cur && shown.some(function (c) { return c.code === cur.code; })) return { result: cur, changed: false };
+    shown.forEach(function (c) { if (c.inSheet) self.sheetSeen[c.code] = 1; });
+    // two different sheet codes both confirmed in the window (two tags in view?) -> show nothing new
+    var confirmed = Object.keys(this.sheetSeen).filter(function (c) { return self.count(c) >= self.need; });
+    if (confirmed.length >= 2) return { result: cur, changed: false };
+    var ok = shown.filter(function (c) { return self.count(c.code) >= self.need && !self.contested(c.code); });
+    var rank = { strong: 0, weak: 1, unknown: 2 };
+    ok.sort(function (x, y) { return rank[x.cls] - rank[y.cls] || self.count(y.code) - self.count(x.code); });
+    var best = ok[0];
+    if (best && best.inSheet) pick = { code: best.code, found: true };
+    else if (best && !(curAlive && cur.found)) pick = { code: best.code, found: false };
+    var changed = false;
+    if (pick && (!cur || cur.code !== pick.code)) { this.current = pick; changed = true; }
+    return { result: this.current, changed: changed };
+  };
+  // another code one character away was read in the window and this one is not clearly ahead
+  ScanFilter.prototype.contested = function (code) {
+    var seen = Object.create(null), self = this;
+    this.history.forEach(function (h) { h.forEach(function (c) { seen[c] = 1; }); });
+    return Object.keys(seen).some(function (o) {
+      if (o === code || o.length !== code.length) return false;
+      var d = 0; for (var i = 0; i < o.length; i++) if (o[i] !== code[i]) d++;
+      return d === 1 && self.count(code) < self.count(o) + 2;
+    });
+  };
+  ScanFilter.prototype.reset = function () { this.history = []; this.current = null; this.sheetSeen = Object.create(null); };
+
+  // Picks the rotation (and threshold) for each live frame. Tries the estimated text angles and quarter
+  // turns in turn; once a rotation produced a code-like read it sticks to it while reads keep coming.
+  // the four ways a live frame is cut + cleaned, used in turn (measured best on the test photos, see tests/)
+  var LIVE_VIEWS = [
+    { zoom: 1, mode: 'adaptive', offset: 20 },
+    { zoom: 1.6, mode: 'masked', offset: 12 },
+    { zoom: 1, mode: 'adaptive', offset: 32 },
+    { zoom: 2.2, mode: 'masked', offset: 20 }
+  ];
+  function LiveScheduler(opts) {
+    opts = opts || {};
+    this.tried = []; this.f = 0; this.sticky = null; this.misses = 0; this.sharpMax = []; this.skipped = 0; this.gate = opts.gate !== false;
+    this.views = opts.views || LIVE_VIEWS;
+  }
+  LiveScheduler.prototype.next = function (boxes) {
+    var plan = rotationPlan(boxes), angle;
+    if (this.sticky != null) {
+      var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
+      angle = st;
+      plan.forEach(function (a) { var d = Math.abs(a - st) % 360; d = Math.min(d, 360 - d); if (d < bestD) { bestD = d; angle = a; } });
+    } else {
+      // first planned angle not tried lately (the plan shifts a little from frame to frame)
+      var tried = this.tried, near = function (a, b) { var d = Math.abs(a - b) % 360; return Math.min(d, 360 - d) <= 8; };
+      angle = null;
+      for (var i = 0; i < plan.length && angle == null; i++) if (!tried.some(function (t) { return near(t, plan[i]); })) angle = plan[i];
+      if (angle == null) { tried.length = 0; angle = plan[0]; }
+      tried.push(angle);
+    }
+    return { angle: angle, planLength: plan.length };
+  };
+  // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
+  // another chance: zoom 1 = the whole aiming box, zoom > 1 = its centre enlarged (small sewn labels).
+  LiveScheduler.prototype.nextView = function () { return this.views[this.f++ % this.views.length]; };
+  // Motion-blur gate: skip frames much blurrier than this view of the scene recently gave
+  // (kept per view, because the zoomed view is naturally softer). Never more than 2 skips in a row.
+  LiveScheduler.prototype.minSharpness = function (view) {
+    if (this.skipped >= 2 || !this.gate) return 0;
+    var m = this.sharpMax[this.views.indexOf(view)] || 0;
+    return Math.max(30, m * 0.25);
+  };
+  LiveScheduler.prototype.noteSharpness = function (view, v, skipped) {
+    var i = this.views.indexOf(view);
+    this.sharpMax[i] = Math.max(v, (this.sharpMax[i] || 0) * 0.85);
+    this.skipped = skipped ? this.skipped + 1 : 0;
+  };
+
+  // Did this rotation produce something code-shaped with decent confidence (letters then 3+ digits)?
+  // Upside-down or sideways text comes back as low-confidence junk, so this says "right rotation, keep it".
+  function looksPromising(lines) {
+    if (!lines || typeof lines === 'string') return false;
+    return lines.some(function (l) {
+      return l.some(function (w) {
+        var t = String(w.text).toUpperCase();
+        return w.conf >= 30 && t.length >= 5 && t.length <= 8 && /\d{3}/.test(t) && /[A-Z]/.test(t.slice(0, 3));
+      });
+    });
+  }
+  // cands found -> stay on this rotation; only "promising" -> give it 2 more frames; nothing -> move on after 3 misses
+  LiveScheduler.prototype.report = function (angle, cands, lines) {
+    if (cands && cands.length) { this.sticky = angle; this.misses = 0; return; }
+    if (looksPromising(lines)) {
+      if (this.sticky == null) { this.sticky = angle; this.misses = 1; } else this.misses = Math.min(this.misses, 1);
+      return;
+    }
+    if (this.sticky != null && ++this.misses >= 3) { this.sticky = null; this.misses = 0; }
+  };
+
+  // Aggregate candidates from many OCR passes over one uploaded photo (rotations / tiles).
+  function aggregateUpload(candLists) {
+    var m = Object.create(null);
+    candLists.forEach(function (list) {
+      list.forEach(function (c) {
+        var e = m[c.code] || (m[c.code] = { code: c.code, inSheet: c.inSheet, strong: 0, weak: 0, fuzzy: 0, unknown: 0 });
+        e[c.cls]++;
+      });
+    });
+    var all = Object.keys(m).map(function (k) { return m[k]; });
+    // shown only when read in at least 2 passes (different rotation / tile / threshold), never from a fuzzy guess,
+    // and not when a code one character away was read about as often
+    var sure = all.filter(function (e) { return e.inSheet && e.strong + e.weak >= 2; });
+    sure = sure.filter(function (e) {
+      return !all.some(function (o) {
+        if (o === e || !o.inSheet) return false;
+        var d = 0; for (var i = 0; i < 6; i++) if (o.code[i] !== e.code[i]) d++;
+        return d === 1 && o.strong + o.weak + 2 > e.strong + e.weak;
+      });
+    });
+    var maybe = all.filter(function (e) { return sure.indexOf(e) < 0 && e.inSheet && (e.strong + e.weak === 1 || e.fuzzy >= 1); });
+    var notInSheet = all.filter(function (e) { return !e.inSheet && e.unknown >= 2; });
+    return { found: sure.map(function (e) { return e.code; }), maybe: maybe.map(function (e) { return e.code; }), notInSheet: notInSheet.map(function (e) { return e.code; }) };
+  }
+
+  // ---------- image preprocessing (works on ImageData-like {data RGBA, width, height}) ----------
+  // returns {data: Uint8ClampedArray (1 byte/pixel), width, height, contrast}
+  function preprocess(img, opt) {
+    opt = opt || {};
+    var w = img.width, h = img.height, n = w * h, src = img.data;
+    var g = new Uint8ClampedArray(n), hist = new Uint32Array(256), i, p;
+    for (i = 0, p = 0; i < n; i++, p += 4) {
+      var v = (src[p] * 77 + src[p + 1] * 150 + src[p + 2] * 29) >> 8;
+      g[i] = v; hist[v]++;
+    }
+    var lo = pct(hist, n, 0.02), hi = pct(hist, n, 0.98);
+    var contrast = hi - lo;
+    if (contrast > 8) {
+      var lut = new Uint8ClampedArray(256), sc = 255 / contrast;
+      for (i = 0; i < 256; i++) lut[i] = (i - lo) * sc;
+      for (i = 0; i < n; i++) g[i] = lut[g[i]];
+    }
+    var sharp = sharpness(g, w, h);
+    if (opt.minSharpness && sharp < opt.minSharpness) return { skipped: true, sharpness: sharp, width: w, height: h, boxes: [] };
+    if (opt.invert) for (i = 0; i < n; i++) g[i] = 255 - g[i];      // light text on a dark label
+    // modes: 'adaptive' = black/white by local mean; 'masked' = same clean-up, but the letters keep their
+    // grey edges (the LSTM reads thin, small fonts better that way); 'gray' = stretched grey only; 'otsu'.
+    var mode = opt.mode || 'adaptive', gray = g;
+    if (mode === 'adaptive' || mode === 'masked') g = adaptiveThreshold(g, w, h, opt.window || Math.max(15, Math.round(Math.min(w, h) / 8)) | 1, opt.offset == null ? 12 : opt.offset);
+    else if (mode === 'otsu') { var t = otsu(g, n); g = new Uint8ClampedArray(n); for (i = 0; i < n; i++) g[i] = gray[i] > t ? 255 : 0; }
+    var res = { data: g, width: w, height: h, contrast: contrast };
+    if (mode !== 'gray' && opt.blobs !== false) res = removeBlobs(res, { maxChar: opt.maxChar });
+    res.mode = mode; res.ink = res.data;
+    if (mode === 'masked') { res.gray = gray; res.data = maskGray(gray, res.ink, w, h, 2); }
+    res.sharpness = sharp;
+    return res;
+  }
+  // keep grey pixels within r px of kept ink, paint everything else white
+  function maskGray(gray, ink, w, h, r) {
+    var out = new Uint8ClampedArray(w * h), x, y, rowHit = new Uint8Array(w * h);
+    out.fill(255);
+    for (y = 0; y < h; y++) {                       // horizontal dilation
+      var last = -1e9;
+      for (x = 0; x < w; x++) { if (ink[y * w + x] === 0) last = x; if (x - last <= r) rowHit[y * w + x] = 1; }
+      last = 1e9;
+      for (x = w - 1; x >= 0; x--) { if (ink[y * w + x] === 0) last = x; if (last - x <= r) rowHit[y * w + x] = 1; }
+    }
+    for (x = 0; x < w; x++) {                       // vertical dilation of that
+      var lastY = -1e9;
+      for (y = 0; y < h; y++) { if (rowHit[y * w + x]) lastY = y; if (y - lastY <= r) out[y * w + x] = gray[y * w + x]; }
+      lastY = 1e9;
+      for (y = h - 1; y >= 0; y--) { if (rowHit[y * w + x]) lastY = y; if (lastY - y <= r) out[y * w + x] = gray[y * w + x]; }
+    }
+    return out;
+  }
+  // focus / motion-blur measure: variance of the Laplacian on the contrast-stretched image (every 2nd pixel).
+  // Sharp printed text gives high values; a frame smeared by hand movement gives low ones.
+  function sharpness(g, w, h) {
+    var sum = 0, sum2 = 0, cnt = 0;
+    for (var y = 2; y < h - 2; y += 2) for (var x = 2; x < w - 2; x += 2) {
+      var i = y * w + x, v = 4 * g[i] - g[i - 2] - g[i + 2] - g[i - 2 * w] - g[i + 2 * w];
+      sum += v; sum2 += v * v; cnt++;
+    }
+    if (!cnt) return 0;
+    var m = sum / cnt;
+    return Math.round(sum2 / cnt - m * m);
+  }
+  function pct(hist, n, f) {
+    var target = n * f, acc = 0;
+    for (var i = 0; i < 256; i++) { acc += hist[i]; if (acc >= target) return i; }
+    return 255;
+  }
+  function otsu(g, n) {
+    var hist = new Float64Array(256), i;
+    for (i = 0; i < n; i++) hist[g[i]]++;
+    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sumB = 0, wB = 0, best = 0, t = 127;
+    for (i = 0; i < 256; i++) {
+      wB += hist[i]; if (!wB) continue;
+      var wF = n - wB; if (!wF) break;
+      sumB += i * hist[i];
+      var mB = sumB / wB, mF = (sum - sumB) / wF, between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; t = i; }
+    }
+    return t;
+  }
+  // dark-on-light text: pixel is ink when darker than (local mean - offset)
+  function adaptiveThreshold(g, w, h, win, offset) {
+    var W = w + 1, integ = new Float64Array(W * (h + 1)), x, y;
+    for (y = 1; y <= h; y++) {
+      var rowSum = 0;
+      for (x = 1; x <= w; x++) { rowSum += g[(y - 1) * w + x - 1]; integ[y * W + x] = integ[(y - 1) * W + x] + rowSum; }
+    }
+    var out = new Uint8ClampedArray(w * h), r = win >> 1;
+    for (y = 0; y < h; y++) {
+      var y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      for (x = 0; x < w; x++) {
+        var x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+        var s = integ[y1 * W + x1] - integ[y0 * W + x1] - integ[y1 * W + x0] + integ[y0 * W + x0];
+        var mean = s / ((x1 - x0) * (y1 - y0));
+        out[y * w + x] = g[y * w + x] < mean - offset ? 0 : 255;
+      }
+    }
+    return out;
+  }
+  // Remove ink blobs that cannot be characters (dark tag areas, fingers, shadows, specks).
+  // Large dark regions make tesseract's layout analysis give up on the whole picture, so this matters a lot.
+  // maxChar: largest character height allowed, as a fraction of the shorter image side.
+  function removeBlobs(img, opt) {
+    opt = opt || {};
+    var w = img.width, h = img.height, src = img.data, n = w * h;
+    var maxChar = Math.max(8, Math.round(Math.min(w, h) * (opt.maxChar || 0.3)));
+    var minPix = opt.minPix || 6;
+    var label = new Int32Array(n), stack = new Int32Array(n), members = new Int32Array(n), out = new Uint8ClampedArray(n);
+    var comps = [], used = 0;
+    for (var start = 0; start < n; start++) {
+      if (src[start] !== 0 || label[start]) continue;
+      var id = comps.length + 1, sp = 0, first = used, minX = w, maxX = 0, minY = h, maxY = 0;
+      stack[sp++] = start; label[start] = id;
+      while (sp) {
+        var p = stack[--sp], x = p % w, y = (p - x) / w;
+        members[used++] = p;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        for (var dy = -1; dy <= 1; dy++) {
+          var yy = y + dy; if (yy < 0 || yy >= h) continue;
+          for (var dx = -1; dx <= 1; dx++) {
+            var xx = x + dx; if (xx < 0 || xx >= w) continue;
+            var q = yy * w + xx;
+            if (src[q] === 0 && !label[q]) { label[q] = id; stack[sp++] = q; }
+          }
+        }
+      }
+      var bw = maxX - minX + 1, bh = maxY - minY + 1, cnt = used - first;
+      var sm = Math.min(bw, bh), lg = Math.max(bw, bh), fill = cnt / (bw * bh);
+      var keep = cnt >= minPix && sm <= maxChar && lg <= maxChar * 6 &&
+        !(fill > 0.9 && sm > maxChar * 0.15) &&      // solid dark patches
+        !(lg > maxChar && fill > 0.6) &&              // big dense shapes
+        !(lg / sm > 15);                              // long lines (label borders, single bars)
+      comps.push({ first: first, cnt: cnt, x0: minX, x1: maxX, y0: minY, y1: maxY, ar: lg / sm, vert: bh > bw, keep: keep });
+    }
+    // barcodes: many thin bars sharing the same top and bottom (or left/right when rotated) -> drop them all.
+    // Barcode bars wreck tesseract's text-size estimate, so nothing else on the picture gets read.
+    var buckets = Object.create(null), i, c, key;
+    for (i = 0; i < comps.length; i++) {
+      c = comps[i];
+      if (!c.keep || c.ar < 3) continue;
+      key = c.vert ? 'v' + Math.round(c.y0 / 6) + ',' + Math.round(c.y1 / 6) : 'h' + Math.round(c.x0 / 6) + ',' + Math.round(c.x1 / 6);
+      (buckets[key] || (buckets[key] = [])).push(c);
+    }
+    for (key in buckets) if (buckets[key].length >= 8) buckets[key].forEach(function (b) { b.keep = false; });
+    out.fill(255);
+    var boxes = [];
+    for (i = 0; i < comps.length; i++) {
+      c = comps[i];
+      if (!c.keep) continue;
+      for (var k = c.first; k < c.first + c.cnt; k++) out[members[k]] = 0;
+      boxes.push({ cx: (c.x0 + c.x1) / 2, cy: (c.y0 + c.y1) / 2, w: c.x1 - c.x0 + 1, h: c.y1 - c.y0 + 1 });
+    }
+    return { data: out, width: w, height: h, contrast: img.contrast, blobs: comps.length, kept: boxes.length, boxes: boxes };
+  }
+
+  // Text-line direction from character-sized blobs: for each angle, project blob centres onto the
+  // line normal and score how tightly they bunch into lines. Returns up to 2 best angles (degrees,
+  // -90..90, the clockwise rotation that makes those lines horizontal), strongest first.
+  function estimateAngles(boxes, opt) {
+    opt = opt || {};
+    var pts = [], sizes = [], i;
+    for (i = 0; i < boxes.length; i++) {
+      var b = boxes[i], lg = Math.max(b.w, b.h), sm = Math.min(b.w, b.h);
+      if (lg < 8 || lg / sm > 4) continue;                       // specks and bars are not letters
+      pts.push(b); sizes.push(lg);
+    }
+    if (pts.length < 4) return [];
+    sizes.sort(function (a, b) { return a - b; });
+    var size = sizes[sizes.length >> 1], bin = Math.max(3, size * 0.45);
+    function score(deg) {
+      var r = deg * Math.PI / 180, sn = Math.sin(r), cs = Math.cos(r), m = Object.create(null), s = 0;
+      for (var j = 0; j < pts.length; j++) {
+        var k = Math.floor((pts[j].cy * cs - pts[j].cx * sn) / bin);
+        m[k] = (m[k] || 0) + 1;
+      }
+      for (var key in m) s += m[key] * m[key];
+      return s;
+    }
+    var step = opt.step || 3, scores = [];
+    for (var a = -90; a < 90; a += step) scores.push({ a: a, s: score(a) });
+    // local maxima (circular), best first
+    var peaks = scores.filter(function (p, j) {
+      var L = scores[(j - 1 + scores.length) % scores.length].s, R = scores[(j + 1) % scores.length].s;
+      return p.s >= L && p.s >= R;
+    }).sort(function (x, y) { return y.s - x.s; });
+    var out = [];
+    for (i = 0; i < peaks.length && out.length < (opt.max || 3); i++) {
+      var best = peaks[i].a, bs = peaks[i].s;
+      for (var d = -step + 1; d < step; d++) { var sc = score(peaks[i].a + d); if (sc > bs) { bs = sc; best = peaks[i].a + d; } }
+      if (best >= 90) best -= 180; if (best < -90) best += 180;
+      var far = out.every(function (o) { var dd = Math.abs(o.angle - best) % 180; return Math.min(dd, 180 - dd) > 20; });
+      if (far && (!out.length || bs > out[0].score * 0.4)) out.push({ angle: best, score: bs });
+    }
+    return out.map(function (o) { return -o.angle; });
+  }
+
+  // rotate a 1-channel (binary) image clockwise by any angle, canvas grows to fit, background white
+  function rotateAny(img, deg) {
+    deg = ((deg % 360) + 360) % 360;
+    if (deg % 90 === 0) return rotateGray(img, deg);
+    var r = deg * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r), w = img.width, h = img.height, s = img.data;
+    var W = Math.ceil(Math.abs(w * cs) + Math.abs(h * sn)), H = Math.ceil(Math.abs(w * sn) + Math.abs(h * cs));
+    var d = new Uint8ClampedArray(W * H), cx = w / 2, cy = h / 2, CX = W / 2, CY = H / 2;
+    for (var y = 0; y < H; y++) {
+      var dy = y - CY + 0.5;
+      for (var x = 0; x < W; x++) {
+        var dx = x - CX + 0.5;
+        var sx = Math.floor(dx * cs + dy * sn + cx), sy = Math.floor(-dx * sn + dy * cs + cy);
+        d[y * W + x] = (sx >= 0 && sy >= 0 && sx < w && sy < h) ? s[sy * w + sx] : 255;
+      }
+    }
+    return { data: d, width: W, height: H, contrast: img.contrast };
+  }
+
+  // Which rotations to try, in order: estimated line angles (and their upside-down twins), then the plain quarter turns.
+  function rotationPlan(boxes) {
+    var plan = [];
+    function add(a) {
+      a = Math.round(((a % 360) + 360) % 360);
+      if (!plan.some(function (p) { var d = Math.abs(p - a) % 360; return Math.min(d, 360 - d) < 6; })) plan.push(a);
+    }
+    var est = estimateAngles(boxes || []);
+    est.forEach(function (a, i) { add(a); add(a + 180); if (i === 0) add(0); });   // upright early: the usual way to hold a tag
+    [0, 90, 270, 180].forEach(add);
+    return plan;
+  }
+
+  // Final step before OCR: rotate the cleaned image, then drop barcode bars again (a tilted barcode only
+  // lines up with the axes after the rotation).
+  function prepareRotation(pre, angle) {
+    if (!angle && pre.mode !== 'masked') return pre;
+    var w = pre.width, h = pre.height;
+    var ink = rotateAny({ data: pre.ink || pre.data, width: w, height: h }, angle);
+    if (angle % 90 !== 0 && pre.mode !== 'gray') ink = removeBlobs(ink, { maxChar: 0.3 });
+    if (pre.mode !== 'masked') return ink;
+    var g = rotateAny({ data: pre.gray, width: w, height: h }, angle);
+    return { data: maskGray(g.data, ink.data, g.width, g.height, 2), width: g.width, height: g.height };
+  }
+
+  // rotate a 1-channel image by 0/90/180/270 degrees clockwise
+  function rotateGray(img, deg) {
+    deg = ((deg % 360) + 360) % 360;
+    if (!deg) return img;
+    var w = img.width, h = img.height, s = img.data, x, y;
+    var W = deg === 180 ? w : h, H = deg === 180 ? h : w, d = new Uint8ClampedArray(w * h);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var v = s[y * w + x];
+      if (deg === 90) d[x * W + (h - 1 - y)] = v;
+      else if (deg === 180) d[(h - 1 - y) * W + (w - 1 - x)] = v;
+      else d[(w - 1 - x) * W + y] = v;
+    }
+    return { data: d, width: W, height: H, contrast: img.contrast };
+  }
+
+  return {
+    normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
+    buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
+    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, looksPromising: looksPromising, parseTSV: parseTSV, aggregateUpload: aggregateUpload,
+    preprocess: preprocess, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, otsu: otsu
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = Core;
+</script>
+<script id="app-js">
+/* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
+(function () {
+  'use strict';
+  var VERSION = '1.0.0';
+  var TESS = {
+    script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
+    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
+    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',
+    langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'
+  };
+  // OCR settings: identical to tests/ocr_eval.js (tesseract CLI) except the model file (see README "Testing")
+  var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
+  var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
+  var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
+  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug' };
+
+  // ---------- strings ----------
+  var T = {
+    he: {
+      settings: 'הגדרות', close: 'סגירה', torch: 'פנס', upload: 'העלאת תמונה', typeCode: 'הקלדת מק״ט', find: 'חיפוש',
+      hintAim: 'כוונו את המסגרת אל המק״ט שעל התווית', hintSmall: 'תווית קטנה? קרבו את הטלפון כך שהמק״ט ימלא את המסגרת המקווקוות',
+      hintEngine: 'טוען את קורא הטקסט… {p}%', hintEngineFail: 'קורא הטקסט לא נטען (צריך אינטרנט בפעם הראשונה). אפשר להקליד מק״ט.',
+      hintPaused: 'הסריקה מושהית', hintNoData: 'אין נתונים עדיין — פתחו הגדרות',
+      camDeniedTitle: 'אין גישה למצלמה', camDenied: 'אשרו גישה למצלמה: לחצו על סמל המנעול ליד כתובת האתר ← הרשאות ← מצלמה ← אישור. בינתיים אפשר להעלות תמונה או להקליד מק״ט.',
+      camNoneTitle: 'לא נמצאה מצלמה', camNone: 'אפשר להעלות תמונה או להקליד מק״ט.', camErrTitle: 'המצלמה לא נפתחה', camErr: 'ייתכן שאפליקציה אחרת משתמשת בה. סגרו אותה ונסו שוב.',
+      camInsecure: 'המצלמה עובדת רק בכתובת https (למשל GitHub Pages).', retryCamera: 'לנסות שוב',
+      dataNone: 'אין נתונים', dataLoading: 'טוען נתונים…', dataAt: 'נתונים מ-{t}', dataOld: 'נתונים מ-{t} (לא עודכנו)', dataCodes: '{n} מק״טים · {l} מיקומים',
+      offline: 'אין חיבור לאינטרנט — משתמשים בנתונים השמורים מ-{t}.', offlineNoData: 'אין חיבור לאינטרנט ואין נתונים שמורים.',
+      loadFailed: 'עדכון הנתונים נכשל: {e}. משתמשים בנתונים השמורים מ-{t}.', loadFailedNoData: 'טעינת הנתונים נכשלה: {e}',
+      errHtml: 'התקבל דף אינטרנט במקום נתונים — ודאו שהגיליון משותף "כל מי שיש לו את הקישור" (צפייה)', errNet: 'אין חיבור או שהכתובת חסומה', errHttp: 'שגיאת שרת {s}', errEmpty: 'לא נמצאו מק״טים בטבלה — בדקו שזו הלשונית "טבלת ביגוד"', errTimeout: 'הזמן הקצוב עבר (קליטה חלשה?)', errBadUrl: 'זה לא נראה כמו קישור לגיליון',
+      retry: 'לנסות שוב',
+      staleLabel: 'סריקה קודמת — המק״ט כבר לא נקרא', foundIn: 'נמצא ב-{n} מיקומים', foundIn1: 'מיקום', notInTable: 'לא נמצא בטבלת האחסון', similar: 'מק״טים דומים בטבלה (בדקו מול התווית):', clear: 'ניקוי',
+      setupTitle: 'הגדרה ראשונה', setupWhat: 'חיבור לגיליון "Sheba clothes storage"',
+      step1: 'בגוגל שיטס: שיתוף ← גישה כללית ← "כל מי שיש לו את הקישור" ← צופה.', step2: 'לחצו "העתקת הקישור".', step3: 'הדביקו את הקישור כאן ולחצו "שמירה וטעינה".', step4: 'כדי להגדיר טלפון נוסף: הגדרות ← "קישור לעמיתים".',
+      sourceLabel: 'קישור לגיליון (או קישור CSV / Apps Script)', saveLoad: 'שמירה וטעינה', refresh: 'רענון נתונים',
+      sourceHelp: 'הקישור נשמר רק בטלפון הזה, לא בקוד האפליקציה.',
+      setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
+      language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
+      shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
+      advanced: 'מתקדם', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
+      importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
+      saved: 'נשמר', loadedOk: 'נטען: {n} מק״טים', lookupNotFound: '{c} לא נמצא בטבלה', lookupBad: 'מק״ט צריך להיות 6 תווים, למשל JZ7808',
+      uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
+      uploadNone: 'לא נמצא מק״ט מהטבלה. נסו תמונה קרובה וחדה יותר, כשהמק״ט במרכז.', uploadMaybe: 'קריאה לא ודאית — לחצו לחיפוש ובדקו מול התווית:', uploadNotIn: 'נקרא אך לא בטבלה:',
+      engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים',
+      about: 'גרסה {v} · קריאה בלבד מהגיליון'
+    },
+    en: {
+      settings: 'Settings', close: 'Close', torch: 'Torch', upload: 'Upload photo', typeCode: 'Type code', find: 'Find',
+      hintAim: 'Point the frame at the item code on the tag', hintSmall: 'Small label? Move closer so the code fills the dashed box',
+      hintEngine: 'Loading the text reader… {p}%', hintEngineFail: 'Text reader did not load (needs internet the first time). You can type the code.',
+      hintPaused: 'Scanning paused', hintNoData: 'No data yet — open settings',
+      camDeniedTitle: 'No camera access', camDenied: 'Allow the camera: tap the lock icon next to the address → Permissions → Camera → Allow. Meanwhile you can upload a photo or type the code.',
+      camNoneTitle: 'No camera found', camNone: 'You can upload a photo or type the code.', camErrTitle: 'Camera did not start', camErr: 'Another app may be using it. Close it and try again.',
+      camInsecure: 'The camera only works on an https address (e.g. GitHub Pages).', retryCamera: 'Try again',
+      dataNone: 'No data', dataLoading: 'Loading data…', dataAt: 'Data from {t}', dataOld: 'Data from {t} (not updated)', dataCodes: '{n} codes · {l} locations',
+      offline: 'Offline — using saved data from {t}.', offlineNoData: 'Offline and no saved data yet.',
+      loadFailed: 'Could not update data: {e}. Using saved data from {t}.', loadFailedNoData: 'Could not load data: {e}',
+      errHtml: 'Got a web page instead of data — make sure the sheet is shared "Anyone with the link" (Viewer)', errNet: 'no connection, or the address is blocked', errHttp: 'server error {s}', errEmpty: 'no item codes found — check it is the "טבלת ביגוד" tab', errTimeout: 'timed out (weak signal?)', errBadUrl: 'that does not look like a sheet link',
+      retry: 'Retry',
+      staleLabel: 'Previous scan — code no longer in view', foundIn: 'Found in {n} locations', foundIn1: 'Location', notInTable: 'Not in the storage table', similar: 'Similar codes in the table (check the tag):', clear: 'Clear',
+      setupTitle: 'First-time setup', setupWhat: 'Connect the "Sheba clothes storage" sheet',
+      step1: 'In Google Sheets: Share → General access → "Anyone with the link" → Viewer.', step2: 'Tap "Copy link".', step3: 'Paste the link here and tap "Save & load".', step4: 'To set up another phone: Settings → "Link for coworkers".',
+      sourceLabel: 'Sheet link (or a CSV / Apps Script link)', saveLoad: 'Save & load', refresh: 'Refresh data',
+      sourceHelp: 'The link is stored on this phone only, not in the app code.',
+      setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
+      language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
+      shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
+      advanced: 'Advanced', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
+      importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
+      saved: 'Saved', loadedOk: 'Loaded: {n} codes', lookupNotFound: '{c} is not in the table', lookupBad: 'A code has 6 characters, e.g. JZ7808',
+      uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
+      uploadNone: 'No item code from the table found. Try a closer, sharper photo with the code in the middle.', uploadMaybe: 'Unsure read — tap to look it up and check the tag:', uploadNotIn: 'Read but not in the table:',
+      engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women',
+      about: 'Version {v} · read-only from the sheet'
+    }
+  };
+  var lang = localStorage.getItem(LS.lang) || 'he';
+  function t(k, vars) {
+    var s = (T[lang] && T[lang][k]) || T.en[k] || k;
+    if (vars) s = s.replace(/\{(\w+)\}/g, function (_, v) { return vars[v] == null ? '' : vars[v]; });
+    return s;
+  }
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === 'text') e.textContent = attrs[k]; else if (k === 'class') e.className = attrs[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function fmtTime(ts) {
+    if (!ts) return '';
+    var d = new Date(ts), now = new Date();
+    var hm = d.toLocaleTimeString(lang === 'he' ? 'he-IL' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return hm;
+    return d.toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'numeric' }) + ' ' + hm;
+  }
+  var toastTimer;
+  function toast(msg) { var e = $('toast'); e.textContent = msg; e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { e.hidden = true; }, 2600); }
+
+  function applyLang() {
+    document.documentElement.lang = lang; document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
+    document.querySelectorAll('[data-i18n]').forEach(function (e) { e.textContent = t(e.getAttribute('data-i18n')); });
+    document.querySelectorAll('[data-i18n-aria]').forEach(function (e) { e.setAttribute('aria-label', t(e.getAttribute('data-i18n-aria'))); });
+    document.querySelectorAll('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)); });
+    $('aboutLine').textContent = t('about', { v: VERSION });
+    renderScaleDemo(); updateDataChip(); updateHint(); renderResult(); if (camErrorKind) showCamError(camErrorKind);
+  }
+  function setLang(l) { lang = l; localStorage.setItem(LS.lang, l); applyLang(); }
+  function applyTheme() {
+    var th = localStorage.getItem(LS.theme) || 'auto';
+    if (th === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', th);
+    document.querySelectorAll('#themeSeg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-theme') === th)); });
+  }
+  function applyScale() {
+    var v = +(localStorage.getItem(LS.scale) || 100);
+    document.documentElement.style.setProperty('--s', String(v / 100));
+    $('scale').value = v; $('scaleVal').textContent = t('scaleVal', { v: v });
+    layout();
+  }
+
+  // ---------- data ----------
+  var index = null, dataMeta = null, dataState = 'none', dataError = '';
+  function loadCache() {
+    try {
+      var c = JSON.parse(localStorage.getItem(LS.cache) || 'null');
+      if (c && c.rows) { index = Core.buildIndex(c.rows); dataMeta = c; dataState = 'cached'; }
+    } catch (e) { /* corrupt cache: ignore */ }
+  }
+  function errText(e) {
+    if (!e) return '';
+    if (e.code === 'html') return t('errHtml');
+    if (e.code === 'empty') return t('errEmpty');
+    if (e.code === 'timeout') return t('errTimeout');
+    if (e.code === 'http') return t('errHttp', { s: e.status });
+    if (e.code === 'badurl') return t('errBadUrl');
+    if (e.code === 'apps-script' || e.code === 'json') return e.message;
+    return t('errNet');
+  }
+  function fetchData(src) {
+    var conf = Core.sourceToUrl(src);
+    if (!conf) { var be = new Error('bad url'); be.code = 'badurl'; return Promise.reject(be); }
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
+    return fetch(conf.url, { cache: 'no-store', credentials: 'omit', redirect: 'follow', signal: ctl && ctl.signal })
+      .then(function (r) {
+        if (!r.ok) { var e = new Error('http ' + r.status); e.code = 'http'; e.status = r.status; throw e; }
+        return r.text();
+      })
+      .then(function (txt) {
+        clearTimeout(timer);
+        var rows = Core.compactRows(Core.parseData(txt));
+        var idx = Core.buildIndex(rows);
+        if (!idx.codeCount) { var e = new Error('empty'); e.code = 'empty'; throw e; }
+        return { rows: rows, index: idx, kind: conf.kind };
+      }, function (e) { clearTimeout(timer); if (e && e.name === 'AbortError') { e = new Error('timeout'); e.code = 'timeout'; } throw e; });
+  }
+  var loading = null;
+  function refreshData(opts) {
+    opts = opts || {};
+    var src = opts.src || localStorage.getItem(LS.src);
+    if (!src) { dataState = 'none'; updateDataChip(); return Promise.resolve(false); }
+    if (loading && !opts.src) return loading;
+    var prevState = dataState;
+    dataState = 'loading'; updateDataChip();
+    loading = fetchData(src).then(function (res) {
+      var meta = { rows: res.rows, at: Date.now(), src: src, codes: res.index.codeCount, locs: res.index.locationCount };
+      try { localStorage.setItem(LS.cache, JSON.stringify(meta)); } catch (e) { /* quota: keep in memory */ }
+      if (opts.src) localStorage.setItem(LS.src, src);
+      index = res.index; dataMeta = meta; dataState = 'fresh'; dataError = '';
+      if (scanFilter) scanFilter.reset();
+      hideBanner(); updateDataChip(); renderResult(); updateHint(); kick();
+      return true;
+    }, function (e) {
+      dataError = errText(e);
+      dataState = index ? 'stale' : 'failed';
+      if (opts.src && prevState !== 'none' && !index) dataState = 'failed';
+      updateDataChip();
+      if (!opts.quiet) showDataBanner();
+      throw e;
+    }).finally(function () { loading = null; });
+    return loading;
+  }
+  function updateDataChip() {
+    var chip = $('dataChip'), txt = $('dataChipText');
+    chip.classList.remove('ok', 'warn', 'bad');
+    if (dataState === 'loading') { txt.textContent = t('dataLoading'); chip.classList.add('warn'); }
+    else if (dataState === 'fresh') { txt.textContent = t('dataAt', { t: fmtTime(dataMeta.at) }); chip.classList.add('ok'); }
+    else if (dataState === 'cached' || dataState === 'stale') { txt.textContent = t(dataState === 'stale' ? 'dataOld' : 'dataAt', { t: fmtTime(dataMeta.at) }); chip.classList.add(dataState === 'stale' ? 'warn' : 'ok'); }
+    else if (dataState === 'failed') { txt.textContent = t('dataNone'); chip.classList.add('bad'); }
+    else { txt.textContent = t('dataNone'); chip.classList.add('bad'); }
+    var info = $('dataInfo');
+    if (info) info.textContent = dataMeta ? t('dataAt', { t: fmtTime(dataMeta.at) }) + ' · ' + t('dataCodes', { n: dataMeta.codes || (index && index.codeCount), l: dataMeta.locs || (index && index.locationCount) }) : t('dataNone');
+  }
+  function showBanner(msg, bad, action) {
+    var b = $('banner'); b.textContent = msg; b.className = bad ? 'bad' : ''; b.hidden = false;
+    if (action) b.appendChild(el('button', { class: 'btn', type: 'button', text: action.label, onclick: action.fn }));
+  }
+  function hideBanner() { $('banner').hidden = true; }
+  function showDataBanner() {
+    if (!navigator.onLine) showBanner(index ? t('offline', { t: fmtTime(dataMeta.at) }) : t('offlineNoData'), !index);
+    else if (dataState === 'stale') showBanner(t('loadFailed', { e: dataError, t: fmtTime(dataMeta.at) }), false, { label: t('retry'), fn: function () { refreshData().catch(function () {}); } });
+    else if (dataState === 'failed') showBanner(t('loadFailedNoData', { e: dataError }), true, { label: t('settings'), fn: openSettings });
+  }
+
+  // ---------- results ----------
+  var current = null;   // {code, found, locs}
+  function locList(locs) {
+    return el('ul', { class: 'locs' }, locs.map(function (x) {
+      return el('li', { class: 'loc' }, [el('span', { class: 'loc-code', text: x.loc }), el('span', { class: 'loc-dept', text: x.dept || '' })]);
+    }));
+  }
+  function resultNode(code, opts) {
+    opts = opts || {};
+    var locs = Core.lookup(index, code);
+    var frag = el('div');
+    var head = el('div', { class: 'card-head' }, locs ? [el('span', { class: 'card-code ltr', text: code })] : []);
+    if (locs) head.appendChild(el('span', { class: 'card-tag', text: locs.length > 1 ? t('foundIn', { n: locs.length }) : t('foundIn1') }));
+    else head.appendChild(el('span', { class: 'card-tag bad', text: t('notInTable') }));
+    if (opts.close) head.appendChild(el('button', { class: 'card-close', type: 'button', 'aria-label': t('clear'), onclick: opts.close },
+      [svgX()]));
+    frag.appendChild(head);
+    if (locs) frag.appendChild(locList(locs));
+    else {
+      frag.appendChild(el('div', { class: 'notfound ltr', text: code }));
+      var sim = Core.similarCodes(index, code, 4);
+      if (sim.length) {
+        frag.appendChild(el('div', { class: 'sub', text: t('similar') }));
+        frag.appendChild(el('div', { class: 'sugg' }, sim.map(function (c) { return el('button', { type: 'button', text: c, onclick: function () { openManual(c); } }); })));
+      }
+    }
+    return frag;
+  }
+  function svgX() {
+    var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '22'); s.setAttribute('height', '22');
+    s.innerHTML = '<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/>';
+    return s;
+  }
+  function renderResult() {
+    var sh = $('sheet');
+    if (!current) { sh.hidden = true; sh.textContent = ''; layout(); return; }
+    sh.textContent = '';
+    var stale = !!current.stale;
+    sh.classList.toggle('stale', stale);
+    if (stale) sh.appendChild(el('div', { class: 'stale-label', text: t('staleLabel') }));
+    sh.appendChild(resultNode(current.code, { close: clearResult }));
+    sh.hidden = false; if (!stale) sh.scrollTop = 0;
+    layout();
+  }
+  function showResult(code, found) {
+    var isNew = !current || current.code !== code;
+    current = { code: code, found: found, seenAt: Date.now(), stale: false };
+    renderResult();
+    if (isNew) {
+      if (navigator.vibrate) try { navigator.vibrate(found ? 60 : [30, 60, 30]); } catch (e) { /* ignore */ }
+      var a = $('aim'); a.classList.add('hit'); setTimeout(function () { a.classList.remove('hit'); }, 600);
+    }
+  }
+  function clearResult() { current = null; if (scanFilter) scanFilter.reset(); renderResult(); }
+  // A live result whose code is no longer being read: dim it after 3 s ("previous scan"), remove it after 12 s,
+  // so item A's location never sits on screen while the camera looks at an unreadable item B.
+  var STALE_MS = 3000, CLEAR_MS = 12000;
+  function checkStale() {
+    if (!current) return;
+    var age = Date.now() - current.seenAt;
+    if (age > CLEAR_MS) { clearResult(); return; }
+    var stale = age > STALE_MS;
+    if (stale !== !!current.stale) { current.stale = stale; renderResult(); }
+  }
+  setInterval(checkStale, 500);
+  function renderScaleDemo() {
+    var d = $('scaleDemo'); if (!d) return;
+    d.textContent = '';
+    d.appendChild(el('div', { class: 'card-head' }, [el('span', { class: 'card-code ltr', text: 'IA4438' }), el('span', { class: 'card-tag', text: t('foundIn', { n: 2 }) })]));
+    d.appendChild(locList([{ loc: 'W-002', dept: t('exampleDept') }, { loc: 'W-087', dept: t('exampleDept') }]));
+  }
+
+  // ---------- layout: aiming box sits between the top bar and the result sheet ----------
+  // The box stays put (moving it while someone aims would be annoying); the result sheet gets the space below it
+  // and scrolls when there are many locations.
+  function layout() {
+    var W = window.innerWidth, H = window.innerHeight;
+    var top = $('topbar').getBoundingClientRect().bottom + 14;
+    var bw = Math.min(W * APP_OCR.box[0], 560), bh = bw * APP_OCR.box[1] / APP_OCR.box[0];
+    if (top + bh > H * 0.55) { bh = Math.max(120, H * 0.55 - top); bw = bh * APP_OCR.box[0] / APP_OCR.box[1]; }
+    var y = Math.max(top, Math.min(H * 0.12, H - bh - 300));
+    var a = $('aim');
+    a.style.width = bw + 'px'; a.style.height = bh + 'px'; a.style.left = (W - bw) / 2 + 'px'; a.style.top = y + 'px';
+    $('hint').style.top = (y + bh + 10) + 'px';
+    $('debug').style.top = (y + bh + 64) + 'px';
+    // sheet: header + about 3.5 location rows (scaled), never over the hint under the box
+    var s = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s')) || 1;
+    var actionsH = $('actions').getBoundingClientRect().height;
+    var room = H - actionsH - (y + bh + 56);
+    $('sheet').style.maxHeight = Math.max(140, Math.min(room, 245 * s, H * 0.5)) + 'px';
+  }
+
+  // ---------- OCR engine (tesseract.js, one worker, lazy) ----------
+  var ocr = null, ocrState = 'idle', ocrProgress = 0, ocrPromise = null;
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = src; s.async = true; s.crossOrigin = 'anonymous';
+      s.onload = res; s.onerror = function () { rej(new Error('script ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function initOCR() {
+    if (ocrPromise) return ocrPromise;
+    ocrState = 'loading'; updateHint();
+    ocrPromise = (window.Tesseract ? Promise.resolve() : loadScript(TESS.script)).then(function () {
+      return window.Tesseract.createWorker('eng', 1, {
+        workerPath: TESS.workerPath, corePath: TESS.corePath, langPath: TESS.langPath,
+        logger: function (m) { if (m && typeof m.progress === 'number' && /load|initializ/i.test(m.status || '')) { ocrProgress = Math.round(m.progress * 100); updateHint(); } }
+      }, OCR_INIT);
+    }).then(function (w) {
+      ocr = w;
+      return w.setParameters(OCR_PARAMS);
+    }).then(function () { ocrState = 'ready'; updateHint(); kick(); return ocr; }, function (e) {
+      ocrState = 'failed'; ocrPromise = null; updateHint(); console.warn('OCR engine failed to load', e); throw e;
+    });
+    return ocrPromise;
+  }
+  // one OCR job at a time (live frames and uploads share the worker)
+  var ocrBusy = false;
+  function recognize(canvas) {
+    ocrBusy = true;
+    return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) {
+      ocrBusy = false;
+      var d = r && r.data || {};
+      var lines = d.tsv ? Core.parseTSV(d.tsv) : null;
+      return { lines: lines && lines.length ? lines : (d.text || ''), text: d.text || '' };
+    }, function (e) { ocrBusy = false; throw e; });
+  }
+
+  // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
+  var prep = null, prepSeq = 0, prepWaiting = {};
+  function makePrepWorker() {
+    try {
+      var src = $('core').textContent + '\n' + 'var last=null;onmessage=function(ev){var m=ev.data,r;try{' +
+        'if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
+        'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
+        'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
+        'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
+        'postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
+      var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      var w = new Worker(url);
+      w.onmessage = function (ev) { var cb = prepWaiting[ev.data.id]; delete prepWaiting[ev.data.id]; if (cb) cb(ev.data); };
+      w.onerror = function () { prep = false; };
+      return w;
+    } catch (e) { return false; }
+  }
+  var inlineLast = null;
+  function prepCall(msg, transfer) {
+    if (prep === null) prep = makePrepWorker();
+    if (!prep) {                                // no Worker support: same code on the main thread
+      try {
+        if (msg.op === 'pre') { inlineLast = Core.preprocess(msg.img, msg.opt); return Promise.resolve({ skipped: !!inlineLast.skipped, sharpness: inlineLast.sharpness, boxes: inlineLast.boxes || [] }); }
+        var p = Core.prepareRotation(inlineLast, msg.angle), n = p.width * p.height, rgba = new Uint8ClampedArray(n * 4);
+        for (var i = 0, j = 0; i < n; i++, j += 4) { rgba[j] = rgba[j + 1] = rgba[j + 2] = p.data[i]; rgba[j + 3] = 255; }
+        return Promise.resolve({ width: p.width, height: p.height, rgba: rgba });
+      } catch (e) { return Promise.reject(e); }
+    }
+    return new Promise(function (res, rej) {
+      var id = ++prepSeq; msg.id = id;
+      prepWaiting[id] = function (d) { if (d.err) rej(new Error(d.err)); else res(d.r); };
+      prep.postMessage(msg, transfer || []);
+    });
+  }
+  var ocrCanvas = document.createElement('canvas');
+  function toCanvas(r) {
+    ocrCanvas.width = r.width; ocrCanvas.height = r.height;
+    ocrCanvas.getContext('2d').putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
+    return ocrCanvas;
+  }
+
+  // ---------- camera + live loop ----------
+  var lastCamError = null, stream = null, track = null, camErrorKind = null, scanning = false, loopTimer = null;
+  var scanFilter = new Core.ScanFilter({ windowSize: 4, need: 2 });
+  var sched = new Core.LiveScheduler();
+  var grab = document.createElement('canvas'), grabCtx = grab.getContext('2d', { willReadFrequently: true });
+  var lastCodeLikeAt = Date.now(), frameInFlight = false;
+  // Slow phone? Feed OCR a smaller picture (864 -> 704 px long side, ~1.5x faster) and go back when it is fast.
+  var outSide = APP_OCR.outSide, frameTimes = [];
+  function noteFrameTime(ms) {
+    frameTimes.push(ms); if (frameTimes.length > 4) frameTimes.shift();
+    if (frameTimes.length < 4) return;
+    var avg = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
+    if (avg > 2200 && outSide > 704) { outSide = 704; frameTimes = []; }
+    else if (avg < 900 && outSide < APP_OCR.outSide) { outSide = APP_OCR.outSide; frameTimes = []; }
+  }
+  function overlayOpen() { return !$('settings').hidden || !$('setup').hidden || !$('manual').hidden || !$('uploadPage').hidden; }
+
+  function startCamera() {
+    camErrorKind = null; $('camMsg').hidden = true;
+    if (!window.isSecureContext) { showCamError('insecure'); return Promise.resolve(); }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showCamError('none'); return Promise.resolve(); }
+    var want = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+    return navigator.mediaDevices.getUserMedia(want).catch(function (e) {
+      if (e && (e.name === 'OverconstrainedError' || e.name === 'NotReadableError')) return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      throw e;
+    }).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      var v = $('video'); v.srcObject = s;
+      return v.play().catch(function () { /* autoplay with muted+playsinline normally works */ });
+    }).then(function () {
+      setupTorch();
+      try { var caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); } catch (e) { /* ignore */ }
+      scanning = true; updateHint(); kick();
+    }).catch(function (e) {
+      var n = e && e.name; lastCamError = n;
+      showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
+    });
+  }
+  function stopCamera() {
+    scanning = false; clearTimeout(loopTimer);
+    if (stream) stream.getTracks().forEach(function (tr) { tr.stop(); });
+    stream = null; track = null; $('btnTorch').hidden = true; $('btnTorch').setAttribute('aria-pressed', 'false');
+  }
+  function showCamError(kind) {
+    camErrorKind = kind;
+    var m = { denied: ['camDeniedTitle', 'camDenied'], none: ['camNoneTitle', 'camNone'], error: ['camErrTitle', 'camErr'], insecure: ['camErrTitle', 'camInsecure'] }[kind];
+    $('camMsgTitle').textContent = t(m[0]); $('camMsgText').textContent = t(m[1]); $('camMsg').hidden = false;
+    $('hint').hidden = true;
+  }
+  function setupTorch() {
+    var b = $('btnTorch'); b.hidden = true;
+    try { var caps = track && track.getCapabilities && track.getCapabilities(); if (caps && caps.torch) b.hidden = false; } catch (e) { /* no torch */ }
+  }
+  function toggleTorch() {
+    var b = $('btnTorch'), on = b.getAttribute('aria-pressed') !== 'true';
+    track.applyConstraints({ advanced: [{ torch: on }] }).then(function () { b.setAttribute('aria-pressed', String(on)); }, function () { b.hidden = true; });
+  }
+  function updateHint() {
+    var h = $('hint'); if (camErrorKind) { h.hidden = true; return; }
+    h.hidden = false;
+    if (!index) h.textContent = t('hintNoData');
+    else if (ocrState === 'loading') h.textContent = t('hintEngine', { p: ocrProgress });
+    else if (ocrState === 'failed') h.textContent = t('hintEngineFail');
+    else if (!scanning) h.textContent = t('hintPaused');
+    else h.textContent = Date.now() - lastCodeLikeAt > 8000 ? t('hintSmall') : t('hintAim');
+  }
+  function kick() { clearTimeout(loopTimer); loopTimer = setTimeout(tick, 30); }
+  // where the aiming box is, in video pixels (the video is shown with object-fit: cover)
+  function boxInVideo(zoom) {
+    var v = $('video'), vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw || !vh) return null;
+    var W = v.clientWidth, H = v.clientHeight, sc = Math.max(W / vw, H / vh);
+    var ox = (W - vw * sc) / 2, oy = (H - vh * sc) / 2;
+    var r = $('aim').getBoundingClientRect(), vr = v.getBoundingClientRect();
+    var x = (r.left - vr.left - ox) / sc, y = (r.top - vr.top - oy) / sc, w = r.width / sc, h = r.height / sc;
+    var zw = w / zoom, zh = h / zoom; x += (w - zw) / 2; y += (h - zh) / 2;
+    x = Math.max(0, Math.min(vw - zw, x)); y = Math.max(0, Math.min(vh - zh, y));
+    return { x: x, y: y, w: Math.min(zw, vw), h: Math.min(zh, vh) };
+  }
+  function tick() {
+    if (frameInFlight) return;                 // exactly one scan loop: the frame in flight schedules the next tick
+    if (!scanning || document.hidden || overlayOpen() || !index) { updateHint(); return; }
+    if (ocrState !== 'ready') { if (ocrState === 'idle') initOCR().catch(function () {}); return; }
+    if (ocrBusy) { loopTimer = setTimeout(tick, 120); return; }
+    var view = sched.nextView(), b = boxInVideo(view.zoom);
+    if (!b) { loopTimer = setTimeout(tick, 150); return; }
+    var s = outSide / Math.max(b.w, b.h), ow = Math.round(b.w * s), oh = Math.round(b.h * s);
+    grab.width = ow; grab.height = oh;
+    grabCtx.imageSmoothingQuality = 'high';
+    grabCtx.drawImage($('video'), b.x, b.y, b.w, b.h, 0, 0, ow, oh);
+    var img = grabCtx.getImageData(0, 0, ow, oh);
+    var angle, t0 = performance.now();
+    frameInFlight = true;
+    $('aim').classList.add('busy');
+    prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, minSharpness: sched.minSharpness(view) } }, [img.data.buffer])
+      .then(function (pre) {
+        sched.noteSharpness(view, pre.sharpness, pre.skipped);
+        if (pre.skipped) { debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
+        angle = sched.next(pre.boxes).angle;
+        return prepCall({ op: 'rot', angle: angle });
+      })
+      .then(function (r) { return r ? recognize(toCanvas(r)) : null; })
+      .then(function (res) {
+        if (!res) return;
+        noteFrameTime(performance.now() - t0);
+        var cands = Core.extractCandidates(res.lines, index);
+        sched.report(angle, cands, res.lines);
+        if (cands.length || Core.looksPromising(res.lines)) lastCodeLikeAt = Date.now();
+        if (current && cands.some(function (c) { return c.code === current.code && c.cls !== 'fuzzy'; })) { current.seenAt = Date.now(); if (current.stale) { current.stale = false; renderResult(); } }
+        var out = scanFilter.push(cands);
+        debug(Math.round(performance.now() - t0) + 'ms ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 90) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
+        if (out.changed && out.result) showResult(out.result.code, out.result.found);
+      })
+      .catch(function (e) { console.warn('frame failed', e); })
+      .then(function () {
+        frameInFlight = false;
+        $('aim').classList.remove('busy');
+        updateHint();
+        // idle for a while (nothing code-like in view) -> slow down to save battery
+        var idle = Date.now() - lastCodeLikeAt > 20000;
+        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
+      });
+  }
+  function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
+
+  // ---------- manual lookup ----------
+  function openManual(code) {
+    $('manual').hidden = false; var i = $('manualInput');
+    i.value = code || ''; $('manualOut').textContent = '';
+    if (code) doManual(); else setTimeout(function () { i.focus(); }, 50);
+  }
+  function doManual() {
+    var raw = $('manualInput').value, code = Core.normalizeCode(raw) || cleanUpper(raw);
+    var out = $('manualOut'); out.textContent = '';
+    if (!/^[A-Z0-9]{6}$/.test(code)) { out.appendChild(el('div', { class: 'status bad', text: t('lookupBad') })); return; }
+    if (!index) { out.appendChild(el('div', { class: 'status bad', text: t('hintNoData') })); return; }
+    out.appendChild(el('div', { class: 'result-block' }, [resultNode(code)]));
+  }
+  function cleanUpper(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+  // ---------- upload ----------
+  var uploadCancel = false;
+  function handleFiles(files) {
+    if (!files || !files.length) return;
+    $('uploadPage').hidden = false; $('uploadOut').textContent = '';
+    if (!index) { $('uploadOut').appendChild(el('div', { class: 'status bad', text: t('hintNoData') })); return; }
+    uploadCancel = false; $('uploadProgress').hidden = false; $('uploadMore').hidden = true;
+    var list = Array.prototype.slice.call(files);
+    var chain = initOCR().catch(function () { throw new Error(t('hintEngineFail')); });
+    list.forEach(function (f, fi) {
+      chain = chain.then(function () { if (!uploadCancel) return processFile(f, fi, list.length); });
+    });
+    chain.catch(function (e) { $('uploadOut').appendChild(el('div', { class: 'status bad', text: String(e.message || e) })); })
+      .then(function () { $('uploadProgress').hidden = true; $('uploadMore').hidden = false; });
+  }
+  function waitIdle() { return new Promise(function (res) { (function w() { if (!ocrBusy && !frameInFlight) res(); else setTimeout(w, 60); })(); }); }
+  function loadBitmap(file) {
+    if (window.createImageBitmap) return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return createImageBitmap(file); });
+    return new Promise(function (res, rej) { var i = new Image(); i.onload = function () { res(i); }; i.onerror = rej; i.src = URL.createObjectURL(file); });
+  }
+  function processFile(file, fi, nFiles) {
+    var thumbUrl = URL.createObjectURL(file);
+    var block = el('div', { class: 'result-block' }, [el('div', { class: 'filehead' }, [el('img', { class: 'thumb', src: thumbUrl, alt: '' }), el('div', { class: 'small', text: file.name || '' })])]);
+    $('uploadOut').appendChild(block);
+    return loadBitmap(file).then(function (bmp) {
+      var W0 = bmp.width, H0 = bmp.height, sc = Math.min(1, APP_OCR.uploadMax / Math.max(W0, H0));
+      var W = Math.round(W0 * sc), H = Math.round(H0 * sc);
+      var c = document.createElement('canvas'); c.width = W; c.height = H;
+      var cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0, W, H);
+      var tw = Math.round(W * 0.6), th = Math.round(H * 0.6);
+      var parts = [[0, 0, W, H], [0, 0, tw, th], [W - tw, 0, tw, th], [0, H - th, tw, th], [W - tw, H - th, tw, th]];
+      var lists = [], step = 0, total = 8;
+      function progress() {
+        $('uploadStatus').textContent = t('uploadWorking', { i: fi + 1, n: nFiles, p: Math.min(step, total), q: total });
+        $('uploadBar').style.width = Math.min(100, Math.round(100 * (fi + Math.min(1, step / total)) / nFiles)) + '%';
+      }
+      progress();
+      var pi = 0;
+      function nextPart() {
+        if (uploadCancel || pi >= parts.length) return null;
+        if (pi >= 1 && Core.aggregateUpload(lists).found.length) return null;   // tiles only while nothing was found
+        var p = parts[pi], img = cx.getImageData(p[0], p[1], p[2], p[3]), isTile = pi > 0; pi++;
+        if (isTile && pi === 2) total += 24;
+        return waitIdle().then(function () {
+          return prepCall({ op: 'pre', img: { data: img.data, width: p[2], height: p[3] }, opt: { mode: 'adaptive', offset: APP_OCR.uploadOffset } }, [img.data.buffer]);
+        }).then(function (pre) {
+          var plan = Core.rotationPlan(pre.boxes).slice(0, isTile ? 6 : 8);
+          if (!isTile) total = plan.length;
+          var k = 0;
+          function nextAngle() {
+            if (uploadCancel || k >= plan.length) return null;
+            var a = plan[k++];
+            return prepCall({ op: 'rot', angle: a }).then(function (r) { return recognize(toCanvas(r)); }).then(function (res) {
+              lists.push(Core.extractCandidates(res.lines, index)); step++; progress();
+              return nextAngle();
+            });
+          }
+          return nextAngle();
+        }).then(nextPart);
+      }
+      return Promise.resolve(nextPart()).then(function () {
+        if (bmp.close) bmp.close();
+        var agg = Core.aggregateUpload(lists);
+        agg.found.forEach(function (code) { block.appendChild(resultNode(code)); });
+        if (agg.maybe.length) {
+          block.appendChild(el('div', { class: 'sub', text: t('uploadMaybe') }));
+          block.appendChild(el('div', { class: 'sugg' }, agg.maybe.map(function (c) { return el('button', { type: 'button', text: c, onclick: function () { openManual(c); } }); })));
+        }
+        if (agg.notInSheet.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNotIn') + ' ' + agg.notInSheet.join(', ') }));
+        if (!agg.found.length && !agg.maybe.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNone') }));
+      });
+    }).catch(function (e) { block.appendChild(el('div', { class: 'status bad', text: String(e && e.message || e) })); });
+  }
+
+  // ---------- settings / setup / share link ----------
+  function openSettings() {
+    $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
+    $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
+    updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
+  }
+  function closeSettings() { $('settings').hidden = true; kick(); }
+  function saveSource(input, statusEl, done) {
+    var v = input.value.trim();
+    statusEl.className = 'status'; statusEl.textContent = t('dataLoading');
+    if (!Core.sourceToUrl(v)) { statusEl.className = 'status bad'; statusEl.textContent = t('errBadUrl'); return; }
+    refreshData({ src: v, quiet: true }).then(function () {
+      statusEl.className = 'status ok'; statusEl.textContent = t('loadedOk', { n: index.codeCount });
+      updateHint(); if (done) done();
+    }, function (e) { statusEl.className = 'status bad'; statusEl.textContent = t('loadFailedNoData', { e: errText(e) }); });
+  }
+  function shareLink() {
+    var src = localStorage.getItem(LS.src); if (!src) return;
+    var url = location.origin + location.pathname + '#src=' + encodeURIComponent(src);
+    var out = $('shareOut'); out.textContent = url; out.hidden = false;
+    if (navigator.share) navigator.share({ title: 'Sheba Scanner', url: url }).catch(function () {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast(t('copied')); }, function () {});
+  }
+  function checkHashImport() {
+    var m = location.hash.match(/[#&]src=([^&]+)/);
+    if (!m) return false;
+    var src = decodeURIComponent(m[1]);
+    history.replaceState(null, '', location.pathname + location.search);
+    if (src === localStorage.getItem(LS.src)) return false;
+    if (!localStorage.getItem(LS.src)) {               // fresh phone: just use it
+      $('setupInput').value = src; $('setup').hidden = false; saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); });
+      return true;
+    }
+    showBanner(t('importAsk'), false, { label: t('importYes'), fn: function () {
+      hideBanner(); var tmp = { value: src }; saveSource(tmp, $('srcStatus'), function () { toast(t('saved')); });
+    } });
+    return false;
+  }
+  function startAfterSetup() { updateHint(); initOCR().catch(function () {}); if (!stream) startCamera(); else kick(); }
+
+  // ---------- wiring ----------
+  function wire() {
+    $('btnSettings').onclick = openSettings; $('settingsClose').onclick = closeSettings; $('dataChip').onclick = openSettings;
+    $('btnTorch').onclick = toggleTorch;
+    document.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { setLang(b.getAttribute('data-lang')); }; });
+    document.querySelectorAll('#themeSeg button').forEach(function (b) { b.onclick = function () { localStorage.setItem(LS.theme, b.getAttribute('data-theme')); applyTheme(); }; });
+    $('scale').oninput = function () { localStorage.setItem(LS.scale, this.value); applyScale(); };
+    $('srcSave').onclick = function () { saveSource($('srcInput'), $('srcStatus')); };
+    $('btnRefresh').onclick = function () { var st = $('srcStatus'); st.className = 'status'; st.textContent = t('dataLoading'); refreshData({ quiet: true }).then(function () { st.className = 'status ok'; st.textContent = t('loadedOk', { n: index.codeCount }); }, function (e) { st.className = 'status bad'; st.textContent = t('loadFailedNoData', { e: errText(e) }); }); };
+    $('btnShare').onclick = shareLink;
+    $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
+    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); index = null; dataMeta = null; dataState = 'none'; current = null; renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
+    $('setupSave').onclick = function () { saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); }); };
+    $('btnManual').onclick = function () { openManual(''); };
+    $('manualClose').onclick = function () { $('manual').hidden = true; kick(); };
+    $('manualForm').onsubmit = function (e) { e.preventDefault(); doManual(); };
+    $('btnUpload').onclick = function () { $('file').click(); };
+    $('uploadMore').onclick = function () { $('file').click(); };
+    $('file').onchange = function () { handleFiles(this.files); this.value = ''; };
+    $('uploadClose').onclick = function () { uploadCancel = true; $('uploadPage').hidden = true; kick(); };
+    $('uploadCancel').onclick = function () { uploadCancel = true; };
+    $('camRetry').onclick = function () { startCamera(); };
+    window.addEventListener('resize', layout);
+    window.addEventListener('online', function () { hideBanner(); refreshData({ quiet: true }).catch(function () { showDataBanner(); }); });
+    window.addEventListener('offline', showDataBanner);
+    window.addEventListener('hashchange', checkHashImport);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopCamera();                        // release the camera + stop OCR while in the background
+      else if (localStorage.getItem(LS.src)) {
+        if (!camErrorKind) startCamera();
+        if (dataMeta && Date.now() - dataMeta.at > 30 * 60 * 1000 && navigator.onLine) refreshData({ quiet: true }).catch(function () {});
+      }
+    });
+  }
+
+  function boot() {
+    applyTheme(); applyScale(); wire(); loadCache(); applyLang(); layout();
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+    var importing = checkHashImport();
+    if (!localStorage.getItem(LS.src)) { if (!importing) $('setup').hidden = false; return; }
+    if (navigator.onLine) refreshData().catch(function () {}); else showDataBanner();
+    startAfterSetup();
+  }
+  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, current: current, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
+  boot();
+})();
+</script>
+</body>
+</html>

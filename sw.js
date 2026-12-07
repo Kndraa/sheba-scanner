@@ -1,0 +1,44 @@
+// Sheba Scanner service worker: opens fast and works offline.
+//  - app files (index.html, manifest, icons): network first, cached copy when offline
+//  - pinned OCR engine files from cdn.jsdelivr.net (exact versions, never change): cache first
+//  - the sheet data is NOT cached here (the app keeps its own copy with a timestamp)
+const APP_CACHE = 'sheba-app-v1';
+const CDN_CACHE = 'sheba-cdn-v1';
+const APP_FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(APP_FILES)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== APP_CACHE && k !== CDN_CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.hostname === 'cdn.jsdelivr.net' && /@\d+\.\d+\.\d+\//.test(url.pathname)) {
+    e.respondWith(caches.open(CDN_CACHE).then(async c => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok || res.type === 'opaque') c.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
+  if (url.origin === self.location.origin) {
+    // network first, but on a weak signal fall back to the cached copy after 3 s
+    const fromCache = () => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'));
+    e.respondWith(new Promise(resolve => {
+      let done = false;
+      const finish = r => { if (!done && r) { done = true; resolve(r); } };
+      const timer = setTimeout(() => fromCache().then(finish), 3000);
+      fetch(req).then(res => {
+        clearTimeout(timer);
+        if (res.ok) { const copy = res.clone(); caches.open(APP_CACHE).then(c => c.put(req, copy)); }
+        finish(res);
+      }).catch(() => { clearTimeout(timer); fromCache().then(r => finish(r || Response.error())); });
+    }));
+  }
+});
