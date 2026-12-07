@@ -805,29 +805,51 @@ var Core = (function () {
     this.tracks.concat([this.center]).forEach(function (t) { t.filter.reset(); });
   };
 
+  // ---------- uploaded photos: same label search + per-region reading as live ----------
+  // Which found labels to read, best first (at most 4), and whether the photo clearly holds more than one label
+  // (then reading continues after the first code; otherwise the first code found is the answer).
+  var UPLOAD_MAX_CALLS = 8;
+  function uploadTargets(regions) {
+    var top = (regions || []).slice(0, 4);
+    var multi = top.length > 1 && top.filter(function (r) { return r.score >= 0.6 * top[0].score; }).length > 1;
+    return { targets: top, multi: multi };
+  }
+  // Angles to try for one label, best guess first (at most 3, none within 8 degrees of another): the text angle
+  // from the label search, the angle measured on the full-resolution crop, upright, then the upside-down twins.
+  // Reading order for an upload: each target with REGION_VIEWS[0] at these angles; if calls are left and nothing
+  // was found, the other views at the angle whose read had the most real text (UPLOAD_MAX_CALLS in total).
+  function uploadAngles(target, cropBoxes) {
+    var out = [], plan = rotationPlan(cropBoxes || []), a0 = ((target.angle || 0) % 360 + 360) % 360;
+    [a0, plan[0], 0, (a0 + 180) % 360, plan[1]].forEach(function (a) {
+      if (a == null || out.length >= 3) return;
+      if (!out.some(function (o) { var d = Math.abs(o - a) % 360; return Math.min(d, 360 - d) <= 8; })) out.push(a);
+    });
+    return out;
+  }
+  // how much real (right-way-up) text a read has: confident words count by length. Used to pick the angle that
+  // the remaining upload reads use.
+  function textQuality(lines) {
+    var q = 0;
+    (lines || []).forEach(function (l) { l.forEach(function (w) { if (w.conf >= 60 && w.text.length >= 2) q += w.text.length; }); });
+    return q;
+  }
+  // sort one read into the result lists (single read is enough, like live): sheet codes are answers,
+  // clean not-in-sheet codes are "not in table", one-letter-off guesses are only "similar codes"
+  function uploadCollect(acc, cands) {
+    cands.forEach(function (c) {
+      var list = c.cls === 'fuzzy' ? acc.maybe : c.inSheet ? acc.found : c.cls === 'unknown' ? acc.notInSheet : null;
+      if (list && list.indexOf(c.code) < 0) list.push(c.code);
+    });
+    acc.maybe = acc.maybe.filter(function (c) { return acc.found.indexOf(c) < 0; });
+    return acc.found.length > 0;
+  }
+
   // Aggregate candidates from many OCR passes over one uploaded photo (rotations / tiles).
+  // Fallback reads of an upload (whole photo / tiles): same single-read rule as live and as uploadCollect.
   function aggregateUpload(candLists) {
-    var m = Object.create(null);
-    candLists.forEach(function (list) {
-      list.forEach(function (c) {
-        var e = m[c.code] || (m[c.code] = { code: c.code, inSheet: c.inSheet, strong: 0, weak: 0, fuzzy: 0, unknown: 0 });
-        e[c.cls]++;
-      });
-    });
-    var all = Object.keys(m).map(function (k) { return m[k]; });
-    // shown only when read in at least 2 passes (different rotation / tile / threshold), never from a fuzzy guess,
-    // and not when a code one character away was read about as often
-    var sure = all.filter(function (e) { return e.inSheet && e.strong + e.weak >= 2; });
-    sure = sure.filter(function (e) {
-      return !all.some(function (o) {
-        if (o === e || !o.inSheet) return false;
-        var d = 0; for (var i = 0; i < 6; i++) if (o.code[i] !== e.code[i]) d++;
-        return d === 1 && o.strong + o.weak + 2 > e.strong + e.weak;
-      });
-    });
-    var maybe = all.filter(function (e) { return sure.indexOf(e) < 0 && e.inSheet && (e.strong + e.weak === 1 || e.fuzzy >= 1); });
-    var notInSheet = all.filter(function (e) { return !e.inSheet && e.unknown >= 2; });
-    return { found: sure.map(function (e) { return e.code; }), maybe: maybe.map(function (e) { return e.code; }), notInSheet: notInSheet.map(function (e) { return e.code; }) };
+    var acc = { found: [], notInSheet: [], maybe: [] };
+    candLists.forEach(function (list) { uploadCollect(acc, list); });
+    return acc;
   }
 
   // ---------- image preprocessing (works on ImageData-like {data RGBA, width, height}) ----------
@@ -1114,7 +1136,7 @@ var Core = (function () {
   return {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
-    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale,
+    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV, aggregateUpload: aggregateUpload,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
     estimateAngles: estimateAngles, rotationPlan: rotationPlan, otsu: otsu
@@ -1126,7 +1148,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.2.2';
+  var VERSION = '1.2.3';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1480,6 +1502,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     try {
       var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
         'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
+        'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
         'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
         'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
         'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
@@ -1498,6 +1521,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (!prep) {                                // no Worker support: same code on the main thread
       try {
         if (msg.op === 'detect') { var th = Core.thumb(msg.img); if (Core.thumbDiff(th, inlinePrevThumb) <= 4) return Promise.resolve({ same: true }); inlinePrevThumb = th; return Promise.resolve({ regions: Core.detectRegions(msg.img) }); }
+        if (msg.op === 'regions') return Promise.resolve({ regions: Core.detectRegions(msg.img) });
         if (msg.op === 'pre') { inlineLast = Core.preprocess(msg.img, msg.opt); return Promise.resolve({ skipped: !!inlineLast.skipped, sharpness: inlineLast.sharpness, boxes: inlineLast.boxes || [] }); }
         var p = Core.prepareRotation(inlineLast, msg.angle), n = p.width * p.height, rgba = new Uint8ClampedArray(n * 4);
         for (var i = 0, j = 0; i < n; i++, j += 4) { rgba[j] = rgba[j + 1] = rgba[j + 2] = p.data[i]; rgba[j + 3] = 255; }
@@ -1730,6 +1754,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     return {
       cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
+      upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
       frame: function (f, canvas) {
         f.type = 'frame';
         // scan bookkeeping: why a frame did not lead to a result
@@ -1817,57 +1842,107 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (window.createImageBitmap) return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return createImageBitmap(file); });
     return new Promise(function (res, rej) { var i = new Image(); i.onload = function () { res(i); }; i.onerror = rej; i.src = URL.createObjectURL(file); });
   }
+  // Upload: (1) find the labels like live, read the best ones at their text angle with the live per-region
+  // pipeline, stop at the first sheet code (<= UPLOAD_MAX_CALLS reads); (2) only if nothing was found, the old
+  // whole-photo rotations and then 4 tiles, stopping at the first sheet code. Single read is enough, like live.
   function processFile(file, fi, nFiles) {
-    var thumbUrl = URL.createObjectURL(file);
+    var thumbUrl = URL.createObjectURL(file), tStart = performance.now(), calls = 0, usedFallback = false;
     var block = el('div', { class: 'result-block' }, [el('div', { class: 'filehead' }, [el('img', { class: 'thumb', src: thumbUrl, alt: '' }), el('div', { class: 'small', text: file.name || '' })])]);
     $('uploadOut').appendChild(block);
+    var acc = { found: [], notInSheet: [], maybe: [] };
     return loadBitmap(file).then(function (bmp) {
-      var W0 = bmp.width, H0 = bmp.height, sc = Math.min(1, APP_OCR.uploadMax / Math.max(W0, H0));
+      var W0 = bmp.width, H0 = bmp.height, sc = Math.min(1, 2400 / Math.max(W0, H0));
       var W = Math.round(W0 * sc), H = Math.round(H0 * sc);
       var c = document.createElement('canvas'); c.width = W; c.height = H;
       var cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0, W, H);
-      var tw = Math.round(W * 0.6), th = Math.round(H * 0.6);
-      var parts = [[0, 0, W, H], [0, 0, tw, th], [W - tw, 0, tw, th], [0, H - th, tw, th], [W - tw, H - th, tw, th]];
-      var lists = [], step = 0, total = 8;
+      if (bmp.close) bmp.close();
+      var step = 0, total = Core.UPLOAD_MAX_CALLS;
       function progress() {
         $('uploadStatus').textContent = t('uploadWorking', { i: fi + 1, n: nFiles, p: Math.min(step, total), q: total });
         $('uploadBar').style.width = Math.min(100, Math.round(100 * (fi + Math.min(1, step / total)) / nFiles)) + '%';
       }
-      progress();
-      var pi = 0;
-      function nextPart() {
-        if (uploadCancel || pi >= parts.length) return null;
-        if (pi >= 1 && Core.aggregateUpload(lists).found.length) return null;   // tiles only while nothing was found
-        var p = parts[pi], img = cx.getImageData(p[0], p[1], p[2], p[3]), isTile = pi > 0; pi++;
-        if (isTile && pi === 2) total += 24;
-        return waitIdle().then(function () {
-          return prepCall({ op: 'pre', img: { data: img.data, width: p[2], height: p[3] }, opt: { mode: 'adaptive', offset: APP_OCR.uploadOffset } }, [img.data.buffer]);
-        }).then(function (pre) {
-          var plan = Core.rotationPlan(pre.boxes).slice(0, isTile ? 6 : 8);
-          if (!isTile) total = plan.length;
-          var k = 0;
-          function nextAngle() {
-            if (uploadCancel || k >= plan.length) return null;
-            var a = plan[k++];
-            return prepCall({ op: 'rot', angle: a }).then(function (r) { return recognize(toCanvas(r)); }).then(function (res) {
-              lists.push(Core.extractCandidates(res.lines, index)); step++; progress();
-              return nextAngle();
-            });
-          }
-          return nextAngle();
-        }).then(nextPart);
+      function readCanvas(angle) {          // rotate the last prepared image in the worker, OCR it, sort the result
+        return prepCall({ op: 'rot', angle: angle }).then(function (r) { return recognize(toCanvas(r)); }).then(function (res) {
+          calls++; step++; progress();
+          var cands = Core.extractCandidates(res.lines, index);
+          return { cands: cands, hit: Core.uploadCollect(acc, cands), q: Core.textQuality(res.lines) + (cands.length ? 100 : 0) };
+        });
       }
-      return Promise.resolve(nextPart()).then(function () {
-        if (bmp.close) bmp.close();
-        var agg = Core.aggregateUpload(lists);
-        agg.found.forEach(function (code) { block.appendChild(resultNode(code)); });
-        if (agg.maybe.length) {
-          block.appendChild(el('div', { class: 'sub', text: t('uploadMaybe') }));
-          block.appendChild(el('div', { class: 'sugg' }, agg.maybe.map(function (c) { return el('button', { type: 'button', text: c, onclick: function () { openManual(c); } }); })));
+      function prepare(x, y, w, h, s, opt) {
+        var ow = Math.max(16, Math.round(w * s)), oh = Math.max(16, Math.round(h * s)), tc = document.createElement('canvas');
+        tc.width = ow; tc.height = oh;
+        var tcx = tc.getContext('2d', { willReadFrequently: true }); tcx.imageSmoothingQuality = 'high'; tcx.drawImage(c, x, y, w, h, 0, 0, ow, oh);
+        var img = tcx.getImageData(0, 0, ow, oh);
+        return waitIdle().then(function () { return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: opt }, [img.data.buffer]); });
+      }
+      progress();
+      // --- (1) labels
+      var dw = 448, dh = Math.round(448 * H / W), dc = document.createElement('canvas'); dc.width = dw; dc.height = dh;
+      var dcx = dc.getContext('2d', { willReadFrequently: true }); dcx.drawImage(c, 0, 0, dw, dh);
+      var dimg = dcx.getImageData(0, 0, dw, dh);
+      return waitIdle().then(function () { return prepCall({ op: 'regions', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer]); }).then(function (d) {
+        var plan = Core.uploadTargets(d.regions), best = {};
+        var stop = function () { return uploadCancel || calls >= Core.UPLOAD_MAX_CALLS || (acc.found.length && !plan.multi); };
+        function box(b) { var x = Math.round(b.x * W), y = Math.round(b.y * H); return [x, y, Math.max(16, Math.min(Math.round(b.w * W), W - x)), Math.max(16, Math.min(Math.round(b.h * H), H - y))]; }
+        function prepTarget(ti, view) {
+          var b = plan.targets[ti], r = box(b);
+          return prepare(r[0], r[1], r[2], r[3], Core.cropScale(b, r[2], r[3], W, APP_OCR.outSide), { mode: view.mode, offset: view.offset, flat: view.flat });
         }
-        if (agg.notInSheet.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNotIn') + ' ' + agg.notInSheet.join(', ') }));
-        if (!agg.found.length && !agg.maybe.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNone') }));
+        function note(ti, angle, res) { if (res.q > 0 && (!best[ti] || res.q > best[ti].q)) best[ti] = { a: angle, q: res.q }; return res.hit; }
+        var ti = 0;
+        function nextTarget() {                                   // view 0 at up to 3 angles per label
+          if (stop() || ti >= plan.targets.length) return null;
+          var me = ti++;
+          return prepTarget(me, Core.REGION_VIEWS[0]).then(function (pre) {
+            var angles = Core.uploadAngles(plan.targets[me], pre.boxes), k = 0;
+            function nextAngle() {
+              if (stop() || k >= angles.length) return null;
+              var a = angles[k++];
+              return readCanvas(a).then(function (res) { if (!note(me, a, res)) return nextAngle(); });
+            }
+            return nextAngle();
+          }).then(nextTarget);
+        }
+        var v = 1, tj = 0;
+        function nextView() {                                     // other views at each label's best angle
+          if (stop() || acc.found.length || v >= Core.REGION_VIEWS.length) return null;
+          if (tj >= plan.targets.length) { v++; tj = 0; return nextView(); }
+          var me = tj++;
+          if (!best[me]) return nextView();
+          return prepTarget(me, Core.REGION_VIEWS[v]).then(function () { return readCanvas(best[me].a); }).then(function (res) { note(me, best[me].a, res); return nextView(); });
+        }
+        return Promise.resolve(nextTarget()).then(nextView);
+      }).then(function () {
+        if (acc.found.length || uploadCancel) return null;
+        // --- (2) fallback: whole photo (up to 8 rotations), then 4 tiles (6 rotations each)
+        usedFallback = true; total = calls + 8;
+        var fs2 = Math.min(1, APP_OCR.uploadMax / Math.max(W, H)), FW = W, FH = H;
+        var tw = Math.round(FW * 0.6), th = Math.round(FH * 0.6);
+        var parts = [[0, 0, FW, FH], [0, 0, tw, th], [FW - tw, 0, tw, th], [0, FH - th, tw, th], [FW - tw, FH - th, tw, th]], pi = 0;
+        function nextPart() {
+          if (uploadCancel || pi >= parts.length || acc.found.length) return null;
+          var p = parts[pi], isTile = pi > 0; pi++;
+          if (isTile && pi === 2) total += 24;
+          return prepare(p[0], p[1], p[2], p[3], fs2, { mode: 'adaptive', offset: APP_OCR.uploadOffset }).then(function (pre) {
+            var rot = Core.rotationPlan(pre.boxes).slice(0, isTile ? 6 : 8), k = 0;
+            function nextAngle() {
+              if (uploadCancel || k >= rot.length || acc.found.length) return null;
+              return readCanvas(rot[k++]).then(nextAngle);
+            }
+            return nextAngle();
+          }).then(nextPart);
+        }
+        return nextPart();
       });
+    }).then(function () {
+      acc.found.forEach(function (code) { block.appendChild(resultNode(code)); });
+      acc.notInSheet.forEach(function (code) { block.appendChild(resultNode(code)); });     // "not in table" + its code
+      if (acc.maybe.length) {
+        block.appendChild(el('div', { class: 'sub', text: t('uploadMaybe') }));
+        block.appendChild(el('div', { class: 'sugg' }, acc.maybe.map(function (c2) { return el('button', { type: 'button', text: c2, onclick: function () { openManual(c2); } }); })));
+      }
+      if (!acc.found.length && !acc.notInSheet.length && !acc.maybe.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNone') }));
+      UsageLog.upload({ ms: Math.round(performance.now() - tStart), ocrCalls: calls, fallback: usedFallback, found: acc.found, notInSheet: acc.notInSheet, similar: acc.maybe, cancelled: !!uploadCancel });
     }).catch(function (e) { block.appendChild(el('div', { class: 'status bad', text: String(e && e.message || e) })); });
   }
 
