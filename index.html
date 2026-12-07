@@ -194,9 +194,13 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
       <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
     </section>
     <section class="box">
+      <h2 data-i18n="debugging"></h2>
+      <label class="row" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
+      <label class="row" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+    </section>
+    <section class="box">
       <h2 data-i18n="advanced"></h2>
-      <label class="row" style="margin:0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
-      <h2 style="margin-top:16px" data-i18n="logTitle"></h2>
+      <h2 style="margin-top:0" data-i18n="logTitle"></h2>
       <p class="small" data-i18n="logHelp"></p>
       <div id="logInfo" class="status"></div>
       <label class="row" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
@@ -1122,7 +1126,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.2.1';
+  var VERSION = '1.2.2';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1133,7 +1137,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', logCrops: 'sheba.logCrops' };
+  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops' };
 
   // ---------- strings ----------
   var T = {
@@ -1158,7 +1162,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
       language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
       shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
-      advanced: 'מתקדם', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
+      advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
       importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
       saved: 'נשמר', loadedOk: 'נטען: {n} מק״טים', lookupNotFound: '{c} לא נמצא בטבלה', lookupBad: 'מק״ט צריך להיות 6 תווים, למשל JZ7808',
       uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
@@ -1189,7 +1193,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
       language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
       shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
-      advanced: 'Advanced', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
+      advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
       importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
       saved: 'Saved', loadedOk: 'Loaded: {n} codes', lookupNotFound: '{c} is not in the table', lookupBad: 'A code has 6 characters, e.g. JZ7808',
       uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
@@ -1413,11 +1417,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var actionsH = $('actions').getBoundingClientRect().height;
     $('sheet').style.maxHeight = Math.max(140, Math.min(H - actionsH - top - 60, 290 * s, H * 0.5)) + 'px';
   }
-  // thin outline around the label(s) being read; green = a code from it is on the card
+  // thin outline around the label(s) being read; green = a code from it is on the card. Debug setting, off by default.
   function drawOverlay(reading) {
     var ov = $('overlay'), cx = ov.getContext('2d'), dpr = window.devicePixelRatio || 1, W = ov.width / dpr, H = ov.height / dpr;
     cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
-    if (!scanning) return;
+    if (!scanning || localStorage.getItem(LS.boxes) !== '1') return;
     var now = Date.now(), res = tracker.visible(now);
     var shown = tracker.tracks.filter(function (t) { return tracker.frame - t.seen <= 1; });
     if (reading && reading.kind === 'center') shown.push(reading);
@@ -1871,6 +1875,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function openSettings() {
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
+    $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
     $('logCropsToggle').checked = UsageLog.cropsOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
   }
@@ -1921,6 +1926,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('btnShareLog').onclick = shareLog;
     $('btnClearLog').onclick = function () { UsageLog.clear().then(function () { showLogSize(); toast(t('logCleared')); }); };
     $('logCropsToggle').onchange = function () { localStorage.setItem(LS.logCrops, this.checked ? '1' : '0'); };
+    $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); index = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
     $('setupSave').onclick = function () { saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); }); };

@@ -41,7 +41,7 @@ Only send it to the team, because the link lets someone view the sheet.
 
 ## Using it
 
-- There's no need to aim. Point the camera at the tag or label. The app finds the labels in the picture on its own and draws a thin outline around the one it is reading. The outline turns green once that label's code is confirmed.
+- There's no need to aim. Point the camera at the tag or label. The app finds the labels in the picture on its own. To see what it found, turn on Settings → Debugging → "Show boxes around detected labels" (a thin outline around each label, green once its code is on the card). "Show what the camera reads" in the same section shows the raw text per frame. Both are off by default.
 - With small sewn labels, move the phone closer. If the app finds no label, it reads the middle of the picture, zoomed in.
 - The tag can be sideways or upside down.
 - The app shows a location as soon as it reads a code that is in the table, and it always shows the newest code it read. That makes it fast, but a bad read can briefly show the wrong item. **Always check that the big code on the card matches the tag.**
