@@ -1143,7 +1143,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.0';
+  var VERSION = '1.3.1';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1270,6 +1270,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
   // ---------- data ----------
   var index = null, dataMeta = null, dataState = 'none', dataError = '';
+  var AUTO_MS = 5 * 60 * 1000;                         // update the data by itself this often while the app is open
   function loadCache() {
     try {
       var c = JSON.parse(localStorage.getItem(LS.cache) || 'null');
@@ -1277,12 +1278,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     } catch (e) { /* corrupt cache: ignore */ }
     try {
       var b = JSON.parse(localStorage.getItem(LS.barcodes) || 'null');
-      if (b && b.text) barcodes = Core.buildBarcodeIndex(b.text.split('\n').map(function (l) { return l.split('\t'); }));
+      if (b && b.text) { barcodeAt = b.at || 0; barcodes = Core.buildBarcodeIndex(b.text.split('\n').map(function (l) { return l.split('\t'); })); }
     } catch (e) { /* corrupt cache: ignore */ }
   }
   // barcode table (only with a normal sheet link): kept on the phone as "code<TAB>barcode<TAB>size" lines and
   // rebuilt into a Map on start, then downloaded again in the background each time the location data loads
-  var barcodes = null, barcodeError = '';
+  var barcodes = null, barcodeError = '', barcodeAt = 0;
   function refreshBarcodes(src) {
     var conf = Core.sourceToUrl(src);
     if (!conf || conf.kind !== 'sheet') return;
@@ -1292,7 +1293,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }).then(function (txt) {
       var map = Core.buildBarcodeIndex(Core.parseData(txt)), lines = [];
       if (!map.size) { var e = new Error('empty'); e.code = 'empty'; throw e; }
-      barcodes = map; barcodeError = '';
+      barcodes = map; barcodeError = ''; barcodeAt = Date.now();
       map.forEach(function (v, k) { lines.push(v.code + '\t' + k + '\t' + v.size); });
       try { localStorage.setItem(LS.barcodes, JSON.stringify({ at: Date.now(), text: lines.join('\n') })); } catch (e) { /* quota: keep in memory */ }
     }).catch(function (e) { barcodeError = errText(e); }).then(updateDataChip);
@@ -1337,9 +1338,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       try { localStorage.setItem(LS.cache, JSON.stringify(meta)); } catch (e) { /* quota: keep in memory */ }
       if (opts.src) localStorage.setItem(LS.src, src);
       index = res.index; dataMeta = meta; dataState = 'fresh'; dataError = '';
-      tracker.clearResults();
+      if (!opts.auto) tracker.clearResults();             // automatic updates keep the card that is on screen
       hideBanner(); updateDataChip(); renderResult(); updateHint(); kick();
-      refreshBarcodes(src);
+      if (!opts.auto || Date.now() - barcodeAt > 60 * 60 * 1000) refreshBarcodes(src);   // ~1.5 MB: automatically at most once an hour
       return true;
     }, function (e) {
       dataError = errText(e);
@@ -2053,7 +2054,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
   // ---------- wiring ----------
   function wire() {
-    $('btnSettings').onclick = openSettings; $('settingsClose').onclick = closeSettings; $('dataChip').onclick = openSettings;
+    $('btnSettings').onclick = openSettings; $('settingsClose').onclick = closeSettings; $('dataChip').onclick = function () { refreshData().catch(function () {}); };
     $('btnTorch').onclick = toggleTorch;
     document.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { setLang(b.getAttribute('data-lang')); }; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) { b.onclick = function () { localStorage.setItem(LS.theme, b.getAttribute('data-theme')); applyTheme(); }; });
@@ -2078,6 +2079,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('uploadCancel').onclick = function () { uploadCancel = true; };
     $('camRetry').onclick = function () { startCamera(); };
     window.addEventListener('resize', layout);
+    setInterval(function () { if (!document.hidden && navigator.onLine && localStorage.getItem(LS.src)) refreshData({ quiet: true, auto: true }).catch(function () {}); }, AUTO_MS);
     window.addEventListener('online', function () { hideBanner(); refreshData({ quiet: true }).catch(function () { showDataBanner(); }); });
     window.addEventListener('offline', showDataBanner);
     window.addEventListener('hashchange', checkHashImport);
@@ -2085,7 +2087,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       if (document.hidden) stopCamera();                        // release the camera + stop OCR while in the background
       else if (localStorage.getItem(LS.src)) {
         if (!camErrorKind) startCamera();
-        if (dataMeta && Date.now() - dataMeta.at > 30 * 60 * 1000 && navigator.onLine) refreshData({ quiet: true }).catch(function () {});
+        if (dataMeta && Date.now() - dataMeta.at > AUTO_MS && navigator.onLine) refreshData({ quiet: true, auto: true }).catch(function () {});
       }
     });
   }
