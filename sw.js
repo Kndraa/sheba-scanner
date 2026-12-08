@@ -1,6 +1,6 @@
 // Sheba Scanner service worker: opens fast and works offline.
 //  - app files (index.html, manifest, icons): network first, cached copy when offline
-//  - pinned OCR engine files from cdn.jsdelivr.net (exact versions, never change): cache first
+//  - pinned OCR engine + barcode reader files from cdn/fastly.jsdelivr.net (exact versions, never change): cache first
 //  - the sheet data is NOT cached here (the app keeps its own copy with a timestamp)
 const APP_CACHE = 'sheba-app-v5';
 const CDN_CACHE = 'sheba-cdn-v1';
@@ -17,7 +17,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.hostname === 'cdn.jsdelivr.net' && /@\d+\.\d+\.\d+\//.test(url.pathname)) {
+  if (/^(cdn|fastly)\.jsdelivr\.net$/.test(url.hostname) && /@\d+\.\d+\.\d+\//.test(url.pathname)) {
     e.respondWith(caches.open(CDN_CACHE).then(async c => {
       const hit = await c.match(req);
       if (hit) return hit;

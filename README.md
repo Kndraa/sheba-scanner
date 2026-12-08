@@ -35,6 +35,7 @@ Known limitation of the normal link: Google guesses one type per column. A code 
 4. Chrome menu (⋮) → **Add to Home screen**. After that the app opens fast and works offline with the last data it downloaded.
 
 The first time, the text reader downloads about 7 MB (from cdn.jsdelivr.net). After that it is cached on the phone.
+Phones whose browser can't read barcodes itself (iPhone, some Androids) also download a ~1 MB barcode reader once.
 
 **Coworkers:** open ⚙ Settings → **Link for coworkers** → share. When they open that link on their phone, the app sets itself up.
 Only send it to the team, because the link lets someone view the sheet.
@@ -49,6 +50,8 @@ Only send it to the team, because the link lets someone view the sheet.
 - If two tags are in view, both are listed. Each one shows its own code above its locations, and the one nearest the middle comes first.
 - A result fades and is marked "previous scan" after 3 seconds without being read. It disappears after 12 seconds. Tap ✕ to clear it straight away.
 - If a code isn't in the table, you'll see **"Not in the storage table"**, plus any similar codes. Check those against the tag.
+- **Barcodes:** the same live scan also reads EAN-13 / UPC-A barcodes, at the same time as the printed code. Whichever is read first shows first. A barcode is looked up in the sheet's **barcodes** tab (item code + size), then in the location table, so the card shows the item code, the size and its locations. A barcode that isn't in the barcodes tab shows as "Barcode not in the database" with its digits. A text read of the same item code never replaces a barcode result, so the size stays on the card. Uploaded photos are checked for barcodes first too.
+- The barcodes tab (~26,000 rows) is saved on the phone and downloaded again in the background whenever the app loads the sheet. It is read with the sheet's CSV export (not the link in section 1), because that link blanks most sizes. This only works with a normal sheet link, not with Plan B or Plan C.
 - Other options are **Upload photo** (you can pick several photos) and **Type code**.
 - ⚙ Settings has the language, result card size (75–150%), data source, refresh, theme, the coworker link, and the **usage log**. The usage log is a record of how scanning went: speed, what was read, and what was shown. It stays on the phone and is never sent anywhere by itself. **Share log** makes a file you can send (`.txt`, with JSON inside). **Clear log** deletes it. "Save small images" is off by default. The log keeps about the last 5,000 frames. The data chip at the top shows when the data was last updated. Tap it to open settings.
 - The torch button appears if the phone supports it.
@@ -59,10 +62,10 @@ Only send it to the team, because the link lets someone view the sheet.
 |---|---|
 | `index.html` | The whole app. The first `<script id="core">` block holds the logic (no screen code), and the tests run it directly. |
 | `manifest.webmanifest`, `icon-*.png` | Let you add the app to the home screen |
-| `sw.js` | Offline support. Caches the app and the fixed-version text-reader files. Sheet data is stored separately by the app. |
+| `sw.js` | Offline support. Caches the app and the fixed-version text-reader and barcode-reader files. Sheet data is stored separately by the app. |
 | `apps-script.gs` | Optional Plan C data link (read-only) |
 | `tests/core_test.js` | Quick test of the logic, using a small made-up table |
 
 ## Testing
 
-`node tests/core_test.js` checks the logic in the `<script id="core">` block: code cleanup, sheet parsing, reading OCR text, the "latest read wins" rule, and the image preparation steps. It uses a small made-up table, not the real sheet.
+`node tests/core_test.js` checks the logic in the `<script id="core">` block: code cleanup, sheet parsing, the barcode table, reading OCR text, the "latest read wins" rule, and the image preparation steps. It uses a small made-up table, not the real sheet.

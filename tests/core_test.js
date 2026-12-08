@@ -37,6 +37,24 @@ eq(f.push(c('KK3581')).result, { code: 'KK3581', found: true });
 eq(f.push(c('ZZ9999')).result.code, 'KK3581');
 eq(f.push(c('ZZ9999')).result, { code: 'ZZ9999', found: false });
 
+// barcodes: 13 digits always, sized row wins over the blank-size duplicate, UPC-A padded, junk skipped
+eq(['4003427036597', '885652012515', '0885652012515', '12345', ''].map(Core.barcodeKey), ['4003427036597', '0885652012515', '0885652012515', '', '']);
+const bix = Core.buildBarcodeIndex([['JZ7808', '4066748000001', ''], ['JZ7808', '4066748000001', '7-'], ['JZ7808', '4066748000001', ''],
+  ['ga3309', '885652016810', ''], ['19310', '4003427036597', '6-'], ['KK3581', '', 'XL']]);
+eq(bix.get('4066748000001'), { code: 'JZ7808', size: '7-' });
+eq(bix.get('0885652016810'), { code: 'GA3309', size: '' });
+eq(bix.get('4003427036597'), { code: '19310', size: '6-' });
+eq(bix.size, 3);
+
+// tracker: a barcode result keeps its size; a later text read of the same code does not replace it
+const tr = new Core.RegionTracker(), reg = tr.update([{ x: 0.1, y: 0.1, w: 0.3, h: 0.2, score: 10 }])[0];
+tr.barcode.box = { x: 0.5, y: 0.5, w: 0, h: 0 };
+assert.ok(tr.report(tr.barcode, 0, [{ code: 'JZ7808', cls: 'strong', inSheet: true, ean: '4066748000001', size: '7-' }], null, 1000));
+assert.ok(!tr.report(reg, 0, c('JZ7808'), null, 1100));
+eq(tr.visible(1200).map(r => [r.code, r.size, r.trackId]), [['JZ7808', '7-', 'barcode']]);
+assert.ok(tr.report(tr.barcode, 0, [{ code: 'JZ7808', cls: 'strong', inSheet: true, ean: '4066748000002', size: '8-' }], null, 1300));   // other size, same item
+eq(tr.visible(1400).map(r => r.size), ['8-']);
+
 // image pipeline: six hollow "letters" (dark outlines) on white, both modes, straight and tilted
 const W = 120, H = 60, data = new Uint8ClampedArray(W * H * 4).fill(255);
 for (let k = 0; k < 6; k++) for (let y = 20; y < 40; y++) for (let x = 10 + k * 18; x < 22 + k * 18; x++) {

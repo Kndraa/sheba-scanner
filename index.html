@@ -56,6 +56,7 @@ button{cursor:pointer}
 .card-head{display:flex;align-items:center;gap:8px;min-height:calc(28px * var(--s))}
 .card-code{font-size:calc(20px * var(--s));font-weight:700;color:var(--fg);letter-spacing:.04em}
 .card-tag{font-size:calc(12px * var(--s));padding:calc(2px * var(--s)) calc(8px * var(--s));border-radius:999px;background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);font-weight:600}
+.card-size{font-size:calc(18px * var(--s));font-weight:700;color:var(--fg);direction:ltr;unicode-bidi:isolate}
 .card-tag.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
 .card-close{margin-inline-start:auto;width:44px;height:44px;border:0;background:none;color:var(--muted);display:grid;place-items:center;border-radius:22px;margin-inline-end:-10px}
 .locs{list-style:none;margin:calc(2px * var(--s)) 0 0;padding:0}
@@ -365,6 +366,28 @@ var Core = (function () {
   }
 
   function lookup(index, code) { return (index && index.byCode[code]) || null; }
+
+  // ---------- barcodes ----------
+  // Tab "barcodes": A = item code, B = EAN-13 (a few are 12-digit UPC-A), C = size (may be blank), no header row.
+  // Read with export?format=csv, not gviz: gviz guesses one type per column and blanks most sizes ("7-" -> "").
+  var BARCODE_GID = '1051510378';
+  function barcodeUrl(sheetId) { return 'https://docs.google.com/spreadsheets/d/' + sheetId + '/export?format=csv&gid=' + BARCODE_GID; }
+  // UPC-A is EAN-13 with a leading 0, and decoders report either form -> always 13 digits ('' if not a barcode)
+  function barcodeKey(v) {
+    var s = String(v == null ? '' : v).replace(/\D/g, '');
+    return s.length === 12 ? '0' + s : s.length === 13 ? s : '';
+  }
+  // rows -> Map(barcode -> {code, size}); a barcode listed twice keeps the row that has a size
+  function buildBarcodeIndex(rows) {
+    var map = new Map();
+    rows.forEach(function (r) {
+      var key = barcodeKey(r[1]), code = cleanText(r[0]).toUpperCase(), size = cleanText(r[2]), prev;
+      if (!key || !code) return;
+      prev = map.get(key);
+      if (!prev || (!prev.size && size)) map.set(key, { code: normalizeCode(code) || code, size: size });
+    });
+    return map;
+  }
 
   // codes in the sheet that differ from `code` in exactly one position (for "did you mean")
   function similarCodes(index, code, max) {
@@ -701,6 +724,7 @@ var Core = (function () {
     this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0;
     this.aspect = opts.aspect || 0.5;                       // visible picture width / height
     this.center = this.makeTrack(this.centerBox(), 'center');
+    this.barcode = this.makeTrack({ x: 0.5, y: 0.5, w: 0, h: 0 }, 'barcode');   // barcode reads of the whole picture
   }
   RegionTracker.prototype.centerBox = function () {
     var w = 0.8, h = Math.min(0.9, w * 0.75 * this.aspect);  // fallback area in the middle of the picture
@@ -708,7 +732,7 @@ var Core = (function () {
   };
   RegionTracker.prototype.setAspect = function (a) { if (a && Math.abs(a - this.aspect) > 0.01) { this.aspect = a; this.center.box = this.centerBox(); } };
   RegionTracker.prototype.makeTrack = function (box, kind) {
-    return { id: kind === 'center' ? 'center' : this.nextId++, kind: kind || 'region', box: box, seen: this.frame, lastOcr: -1e9,
+    return { id: kind === 'center' || kind === 'barcode' ? kind : this.nextId++, kind: kind || 'region', box: box, seen: this.frame, lastOcr: -1e9,
       score: box.score || 1, lastCodes: [], filter: new ScanFilter(), sched: new LiveScheduler({ views: kind === 'center' ? LIVE_VIEWS : REGION_VIEWS }), candAt: -1e9 };
   };
   function centreDist(b) { var dx = b.x + b.w / 2 - 0.5, dy = (b.y + b.h / 2 - 0.45) / 1.4; return Math.sqrt(dx * dx + dy * dy); }
@@ -763,14 +787,18 @@ var Core = (function () {
       if (cands.some(function (c) { return c.code === r.code && c.cls !== 'fuzzy'; })) { r.seenAt = now; r.frameSeen = self.frame; }
     });
     var res = track.filter.push(cands);
-    var listed = res.result && this.results.some(function (r) { return r.trackId === track.id && r.code === res.result.code; });
+    var src = (res.result && cands.filter(function (c) { return c.code === res.result.code; })[0]) || {};   // barcode reads carry ean + size
+    // already shown: same label and same barcode, or a barcode result (with its size) that a text read must not replace
+    var listed = res.result && this.results.some(function (r) {
+      return r.code === res.result.code && (r.trackId === track.id ? r.ean === src.ean : !!r.ean && !src.ean);
+    });
     if (res.read && !listed) {
       var b = track.box;
       this.results = this.results.filter(function (r) {
         return r.trackId !== track.id && r.code !== res.result.code && !(track.kind !== 'center' && r.trackId === 'center');   // a found label beats a centre-fallback read
       });
       this.results.push({ code: res.result.code, found: res.result.found, trackId: track.id, seenAt: now, frameSeen: this.frame,
-        cx: b.x + b.w / 2, cy: b.y + b.h / 2, isNew: true });
+        cx: b.x + b.w / 2, cy: b.y + b.h / 2, isNew: true, ean: src.ean, size: src.size });
       changed = true;
     }
     return changed;
@@ -781,7 +809,7 @@ var Core = (function () {
     this.results = this.results.filter(function (r) {
       if (now - r.seenAt <= Math.max(CLEAR_MS, self.clearMs || 0)) return true;
       // timed out: that label shows nothing any more, so a new read (even "not in table") may show again
-      self.tracks.concat([self.center]).forEach(function (t) { if (t.id === r.trackId && t.filter.current && t.filter.current.code === r.code) t.filter.reset(); });
+      self.tracks.concat([self.center, self.barcode]).forEach(function (t) { if (t.id === r.trackId && t.filter.current && t.filter.current.code === r.code) t.filter.reset(); });
       return false;
     });
     this.results.forEach(function (r) {
@@ -793,7 +821,7 @@ var Core = (function () {
   };
   RegionTracker.prototype.clearResults = function () {
     this.results = [];
-    this.tracks.concat([this.center]).forEach(function (t) { t.filter.reset(); });
+    this.tracks.concat([this.center, this.barcode]).forEach(function (t) { t.filter.reset(); });
   };
 
   // ---------- uploaded photos: same label search + per-region reading as live ----------
@@ -1102,6 +1130,7 @@ var Core = (function () {
   return {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
+    barcodeUrl: barcodeUrl, barcodeKey: barcodeKey, buildBarcodeIndex: buildBarcodeIndex,
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
@@ -1114,7 +1143,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.2.4';
+  var VERSION = '1.3.0';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1125,19 +1154,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops' };
+  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops', barcodes: 'sheba.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
     he: {
       settings: 'הגדרות', close: 'סגירה', torch: 'פנס', upload: 'העלאת תמונה', typeCode: 'הקלדת מק״ט', find: 'חיפוש',
-      hintAim: 'הפנו את המצלמה אל התווית — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה',
+      hintAim: 'הפנו את המצלמה אל התווית או הברקוד — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה',
       hintEngine: 'טוען את קורא הטקסט… {p}%', hintEngineFail: 'קורא הטקסט לא נטען (צריך אינטרנט בפעם הראשונה). אפשר להקליד מק״ט.',
       hintPaused: 'הסריקה מושהית', hintNoData: 'אין נתונים עדיין — פתחו הגדרות',
       camDeniedTitle: 'אין גישה למצלמה', camDenied: 'אשרו גישה למצלמה: לחצו על סמל המנעול ליד כתובת האתר ← הרשאות ← מצלמה ← אישור. בינתיים אפשר להעלות תמונה או להקליד מק״ט.',
       camNoneTitle: 'לא נמצאה מצלמה', camNone: 'אפשר להעלות תמונה או להקליד מק״ט.', camErrTitle: 'המצלמה לא נפתחה', camErr: 'ייתכן שאפליקציה אחרת משתמשת בה. סגרו אותה ונסו שוב.',
       camInsecure: 'המצלמה עובדת רק בכתובת https (למשל GitHub Pages).', retryCamera: 'לנסות שוב',
-      dataNone: 'אין נתונים', dataLoading: 'טוען נתונים…', dataAt: 'נתונים מ-{t}', dataOld: 'נתונים מ-{t} (לא עודכנו)', dataCodes: '{n} מק״טים · {l} מיקומים',
+      dataNone: 'אין נתונים', dataLoading: 'טוען נתונים…', dataAt: 'נתונים מ-{t}', dataOld: 'נתונים מ-{t} (לא עודכנו)', dataCodes: '{n} מק״טים · {l} מיקומים', dataBarcodes: '{n} ברקודים', barcodeFail: 'הברקודים לא נטענו ({e})',
       offline: 'אין חיבור לאינטרנט — משתמשים בנתונים השמורים מ-{t}.', offlineNoData: 'אין חיבור לאינטרנט ואין נתונים שמורים.',
       loadFailed: 'עדכון הנתונים נכשל: {e}. משתמשים בנתונים השמורים מ-{t}.', loadFailedNoData: 'טעינת הנתונים נכשלה: {e}',
       errHtml: 'התקבל דף אינטרנט במקום נתונים — ודאו שהגיליון משותף "כל מי שיש לו את הקישור" (צפייה)', errNet: 'אין חיבור או שהכתובת חסומה', errHttp: 'שגיאת שרת {s}', errEmpty: 'לא נמצאו מק״טים בטבלה — בדקו שזו הלשונית "טבלת ביגוד"', errTimeout: 'הזמן הקצוב עבר (קליטה חלשה?)', errBadUrl: 'זה לא נראה כמו קישור לגיליון',
@@ -1155,20 +1184,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       saved: 'נשמר', loadedOk: 'נטען: {n} מק״טים', lookupNotFound: '{c} לא נמצא בטבלה', lookupBad: 'מק״ט צריך להיות 6 תווים, למשל JZ7808',
       uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
       uploadNone: 'לא נמצא מק״ט מהטבלה. נסו תמונה קרובה וחדה יותר, כשהמק״ט במרכז.', uploadMaybe: 'קריאה לא ודאית — לחצו לחיפוש ובדקו מול התווית:', uploadNotIn: 'נקרא אך לא בטבלה:',
-      engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים',
+      engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים', size: 'מידה {s}', barcodeNotInDb: 'הברקוד לא נמצא במאגר',
       logTitle: 'יומן שימוש', logHelp: 'נשמר רק בטלפון הזה ולא נשלח לשום מקום. "שיתוף היומן" יוצר קובץ שאפשר לשלוח כדי לשפר את המהירות.',
       logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logShare: 'שיתוף היומן', logClear: 'מחיקת היומן', logCleared: 'היומן נמחק',
       about: 'גרסה {v} · קריאה בלבד מהגיליון'
     },
     en: {
       settings: 'Settings', close: 'Close', torch: 'Torch', upload: 'Upload photo', typeCode: 'Type code', find: 'Find',
-      hintAim: 'Point the camera at the tag — no need to aim', hintSmall: 'Small label? Move the phone closer to it',
+      hintAim: 'Point the camera at the tag or barcode — no need to aim', hintSmall: 'Small label? Move the phone closer to it',
       hintEngine: 'Loading the text reader… {p}%', hintEngineFail: 'Text reader did not load (needs internet the first time). You can type the code.',
       hintPaused: 'Scanning paused', hintNoData: 'No data yet — open settings',
       camDeniedTitle: 'No camera access', camDenied: 'Allow the camera: tap the lock icon next to the address → Permissions → Camera → Allow. Meanwhile you can upload a photo or type the code.',
       camNoneTitle: 'No camera found', camNone: 'You can upload a photo or type the code.', camErrTitle: 'Camera did not start', camErr: 'Another app may be using it. Close it and try again.',
       camInsecure: 'The camera only works on an https address (e.g. GitHub Pages).', retryCamera: 'Try again',
-      dataNone: 'No data', dataLoading: 'Loading data…', dataAt: 'Data from {t}', dataOld: 'Data from {t} (not updated)', dataCodes: '{n} codes · {l} locations',
+      dataNone: 'No data', dataLoading: 'Loading data…', dataAt: 'Data from {t}', dataOld: 'Data from {t} (not updated)', dataCodes: '{n} codes · {l} locations', dataBarcodes: '{n} barcodes', barcodeFail: 'barcodes not loaded ({e})',
       offline: 'Offline — using saved data from {t}.', offlineNoData: 'Offline and no saved data yet.',
       loadFailed: 'Could not update data: {e}. Using saved data from {t}.', loadFailedNoData: 'Could not load data: {e}',
       errHtml: 'Got a web page instead of data — make sure the sheet is shared "Anyone with the link" (Viewer)', errNet: 'no connection, or the address is blocked', errHttp: 'server error {s}', errEmpty: 'no item codes found — check it is the "טבלת ביגוד" tab', errTimeout: 'timed out (weak signal?)', errBadUrl: 'that does not look like a sheet link',
@@ -1186,7 +1215,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       saved: 'Saved', loadedOk: 'Loaded: {n} codes', lookupNotFound: '{c} is not in the table', lookupBad: 'A code has 6 characters, e.g. JZ7808',
       uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
       uploadNone: 'No item code from the table found. Try a closer, sharper photo with the code in the middle.', uploadMaybe: 'Unsure read — tap to look it up and check the tag:', uploadNotIn: 'Read but not in the table:',
-      engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women',
+      engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women', size: 'Size {s}', barcodeNotInDb: 'Barcode not in the database',
       logTitle: 'Usage log', logHelp: 'Kept on this phone only and never sent anywhere. "Share log" makes a file you can send to help make scanning faster.',
       logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logShare: 'Share log', logClear: 'Clear log', logCleared: 'Log cleared',
       about: 'Version {v} · read-only from the sheet'
@@ -1246,6 +1275,27 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       var c = JSON.parse(localStorage.getItem(LS.cache) || 'null');
       if (c && c.rows) { index = Core.buildIndex(c.rows); dataMeta = c; dataState = 'cached'; }
     } catch (e) { /* corrupt cache: ignore */ }
+    try {
+      var b = JSON.parse(localStorage.getItem(LS.barcodes) || 'null');
+      if (b && b.text) barcodes = Core.buildBarcodeIndex(b.text.split('\n').map(function (l) { return l.split('\t'); }));
+    } catch (e) { /* corrupt cache: ignore */ }
+  }
+  // barcode table (only with a normal sheet link): kept on the phone as "code<TAB>barcode<TAB>size" lines and
+  // rebuilt into a Map on start, then downloaded again in the background each time the location data loads
+  var barcodes = null, barcodeError = '';
+  function refreshBarcodes(src) {
+    var conf = Core.sourceToUrl(src);
+    if (!conf || conf.kind !== 'sheet') return;
+    fetch(Core.barcodeUrl(conf.id), { cache: 'no-store', credentials: 'omit', redirect: 'follow' }).then(function (r) {
+      if (!r.ok) { var e = new Error('http ' + r.status); e.code = 'http'; e.status = r.status; throw e; }
+      return r.text();
+    }).then(function (txt) {
+      var map = Core.buildBarcodeIndex(Core.parseData(txt)), lines = [];
+      if (!map.size) { var e = new Error('empty'); e.code = 'empty'; throw e; }
+      barcodes = map; barcodeError = '';
+      map.forEach(function (v, k) { lines.push(v.code + '\t' + k + '\t' + v.size); });
+      try { localStorage.setItem(LS.barcodes, JSON.stringify({ at: Date.now(), text: lines.join('\n') })); } catch (e) { /* quota: keep in memory */ }
+    }).catch(function (e) { barcodeError = errText(e); }).then(updateDataChip);
   }
   function errText(e) {
     if (!e) return '';
@@ -1289,6 +1339,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       index = res.index; dataMeta = meta; dataState = 'fresh'; dataError = '';
       tracker.clearResults();
       hideBanner(); updateDataChip(); renderResult(); updateHint(); kick();
+      refreshBarcodes(src);
       return true;
     }, function (e) {
       dataError = errText(e);
@@ -1309,6 +1360,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     else { txt.textContent = t('dataNone'); chip.classList.add('bad'); }
     var info = $('dataInfo');
     if (info) info.textContent = dataMeta ? t('dataAt', { t: fmtTime(dataMeta.at) }) + ' · ' + t('dataCodes', { n: dataMeta.codes || (index && index.codeCount), l: dataMeta.locs || (index && index.locationCount) }) : t('dataNone');
+    if (info && barcodes) info.textContent += ' · ' + t('dataBarcodes', { n: barcodes.size });
+    if (info && barcodeError) info.textContent += ' · ' + t('barcodeFail', { e: barcodeError });
   }
   function showBanner(msg, bad, action) {
     var b = $('banner'); b.textContent = msg; b.className = bad ? 'bad' : ''; b.hidden = false;
@@ -1331,16 +1384,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     opts = opts || {};
     var locs = Core.lookup(index, code);
     var frag = el('div');
+    var noDb = opts.ean && code === opts.ean;          // barcode read, but not in the barcode database
     var head = el('div', { class: 'card-head' }, locs ? [el('span', { class: 'card-code ltr', text: code })] : []);
+    if (opts.size) head.appendChild(el('span', { class: 'card-size', text: t('size', { s: opts.size }) }));
     if (locs) head.appendChild(el('span', { class: 'card-tag', text: locs.length > 1 ? t('foundIn', { n: locs.length }) : t('foundIn1') }));
-    else head.appendChild(el('span', { class: 'card-tag bad', text: t('notInTable') }));
+    else head.appendChild(el('span', { class: 'card-tag bad', text: t(noDb ? 'barcodeNotInDb' : 'notInTable') }));
     if (opts.close) head.appendChild(el('button', { class: 'card-close', type: 'button', 'aria-label': t('clear'), onclick: opts.close },
       [svgX()]));
     frag.appendChild(head);
     if (locs) frag.appendChild(locList(locs));
     else {
       frag.appendChild(el('div', { class: 'notfound ltr', text: code }));
-      var sim = Core.similarCodes(index, code, 4);
+      var sim = noDb ? [] : Core.similarCodes(index, code, 4);
       if (sim.length) {
         frag.appendChild(el('div', { class: 'sub', text: t('similar') }));
         frag.appendChild(el('div', { class: 'sugg' }, sim.map(function (c) { return el('button', { type: 'button', text: c, onclick: function () { openManual(c); } }); })));
@@ -1365,7 +1420,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     list.forEach(function (r, i) {
       var entry = el('div', { class: 'entry' + (r.stale ? ' stale' : '') });
       if (r.stale) entry.appendChild(el('div', { class: 'stale-label', text: t('staleLabel') }));
-      entry.appendChild(resultNode(r.code, i === 0 ? { close: clearResult } : null));
+      entry.appendChild(resultNode(r.code, { close: i === 0 && clearResult, ean: r.ean, size: r.size }));
       sh.appendChild(entry);
     });
     sh.hidden = false;
@@ -1658,6 +1713,55 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
 
+  // ---------- barcodes (EAN-13 / UPC-A): own loop next to the OCR loop, whichever reads first shows first ----------
+  // The phone's own BarcodeDetector when it reads EAN-13 (Chrome on most Androids); otherwise the same API built on
+  // ZXing (WebAssembly, ~1 MB, downloaded once and cached by sw.js).
+  var BD_URL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.4/dist/iife/ponyfill.js';
+  var BD_W = 1280;                                     // long side of the picture the barcode reader gets
+  var bdPromise = null, bdReady = null, bdKind = '';
+  function initBarcode() {
+    if (bdPromise) return bdPromise;
+    var native = window.BarcodeDetector && BarcodeDetector.getSupportedFormats ? BarcodeDetector.getSupportedFormats().catch(function () { return []; }) : Promise.resolve([]);
+    bdPromise = native.then(function (f) {
+      if (f.indexOf('ean_13') >= 0) { bdKind = 'native'; return new BarcodeDetector({ formats: ['ean_13', 'upc_a'].filter(function (x) { return f.indexOf(x) >= 0; }) }); }
+      return loadScript(BD_URL).then(function () { bdKind = 'zxing'; return new BarcodeDetectionAPI.BarcodeDetector({ formats: ['ean_13', 'upc_a'] }); });
+    }).then(function (d) { bdReady = d; return d; });   // a failure sticks until the app is opened again
+    bdPromise.catch(function (e) { console.warn('barcode reader failed to load', e); });
+    return bdPromise;
+  }
+  // barcodes in a picture -> [{ean, code, size, found, x, y}] (x, y: centre, 0..1), nearest the middle first.
+  // code '' = barcode not in the database; found = its item code is in the location table.
+  function readBarcodes(source, w, h) {
+    return initBarcode().then(function (d) { return d.detect(source); }).then(function (list) {
+      return list.map(function (b) {
+        var ean = Core.barcodeKey(b.rawValue), hit = ean && barcodes.get(ean), bb = b.boundingBox;
+        return ean && { ean: ean, code: hit ? hit.code : '', size: hit ? hit.size : '', found: !!(hit && Core.lookup(index, hit.code)),
+          x: (bb.x + bb.width / 2) / w, y: (bb.y + bb.height / 2) / h };
+      }).filter(Boolean).sort(function (a, b) { return Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5); });
+    }).catch(function () { return []; });
+  }
+  var bcCanvas = document.createElement('canvas'), bcCtx = bcCanvas.getContext('2d', { willReadFrequently: true }), lastBcEan = null;
+  function barcodeTick() {
+    var V = scanning && !document.hidden && !overlayOpen() && index && barcodes && bdReady && visibleRect();
+    if (!V) { if (scanning && barcodes) initBarcode(); setTimeout(barcodeTick, 300); return; }
+    var s = Math.min(1, BD_W / Math.max(V.w, V.h)), w = Math.round(V.w * s), h = Math.round(V.h * s), t0 = performance.now();
+    bcCanvas.width = w; bcCanvas.height = h;
+    bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
+    readBarcodes(bcCanvas, w, h).then(function (bcs) {
+      var b = bcs[0];
+      if (b) {
+        lastCodeLikeAt = Date.now();
+        tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
+        var changed = tracker.report(tracker.barcode, 0, [{ code: b.code || b.ean, cls: b.found ? 'strong' : 'unknown', inSheet: b.found, ean: b.ean, size: b.size }], null, Date.now());
+        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed });
+        debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
+        if (changed) renderResult();
+      }
+      lastBcEan = b ? b.ean : null;
+      setTimeout(barcodeTick, Date.now() - lastCodeLikeAt > 20000 ? 300 : 30);   // idle: slow down like the OCR loop
+    });
+  }
+
   // ---------- usage log (on this phone only; nothing is sent anywhere unless the user shares the file) ----------
   // IndexedDB "sheba-log": store "entries" ({type: 'session' | 'frame' | 'scan', ...}), store "crops" (small JPEGs,
   // only when "save crop images" is on). Capped: last 5,000 entries, last 150 crop images (~5 MB together).
@@ -1709,6 +1813,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
       upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
+      barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) endScan('barcode ' + (info.code || info.ean)); put('entries', info); },
       frame: function (f, canvas) {
         f.type = 'frame';
         // scan bookkeeping: why a frame did not lead to a result
@@ -1803,7 +1908,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var thumbUrl = URL.createObjectURL(file), tStart = performance.now(), calls = 0, usedFallback = false;
     var block = el('div', { class: 'result-block' }, [el('div', { class: 'filehead' }, [el('img', { class: 'thumb', src: thumbUrl, alt: '' }), el('div', { class: 'small', text: file.name || '' })])]);
     $('uploadOut').appendChild(block);
-    var acc = { found: [], notInSheet: [], maybe: [] };
+    var acc = { found: [], notInSheet: [], maybe: [], barcodes: [] };
     return loadBitmap(file).then(function (bmp) {
       var W0 = bmp.width, H0 = bmp.height, sc = Math.min(1, 2400 / Math.max(W0, H0));
       var W = Math.round(W0 * sc), H = Math.round(H0 * sc);
@@ -1834,7 +1939,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       var dw = 448, dh = Math.round(448 * H / W), dc = document.createElement('canvas'); dc.width = dw; dc.height = dh;
       var dcx = dc.getContext('2d', { willReadFrequently: true }); dcx.drawImage(c, 0, 0, dw, dh);
       var dimg = dcx.getImageData(0, 0, dw, dh);
-      return waitIdle().then(function () { return prepCall({ op: 'regions', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer]); }).then(function (d) {
+      // --- (0) barcodes: one read of the whole photo; a barcode whose item is in the table makes the text reading stop early
+      return (barcodes ? readBarcodes(c, W, H) : Promise.resolve([])).then(function (bcs) {
+        acc.barcodes = bcs; bcs.forEach(function (b) { if (b.found) acc.found.push(b.code); });
+      }).then(waitIdle).then(function () { return prepCall({ op: 'regions', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer]); }).then(function (d) {
         var plan = Core.uploadTargets(d.regions), best = {};
         var stop = function () { return uploadCancel || calls >= Core.UPLOAD_MAX_CALLS || (acc.found.length && !plan.multi); };
         function box(b) { var x = Math.round(b.x * W), y = Math.round(b.y * H); return [x, y, Math.max(16, Math.min(Math.round(b.w * W), W - x)), Math.max(16, Math.min(Math.round(b.h * H), H - y))]; }
@@ -1889,14 +1997,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return nextPart();
       });
     }).then(function () {
-      acc.found.forEach(function (code) { block.appendChild(resultNode(code)); });
-      acc.notInSheet.forEach(function (code) { block.appendChild(resultNode(code)); });     // "not in table" + its code
+      acc.barcodes.forEach(function (b) { block.appendChild(resultNode(b.code || b.ean, { ean: b.ean, size: b.size })); });
+      acc.found.forEach(function (code) { if (!acc.barcodes.some(function (b) { return b.code === code; })) block.appendChild(resultNode(code)); });
+      acc.notInSheet.forEach(function (code) { if (!acc.barcodes.some(function (b) { return b.code === code; })) block.appendChild(resultNode(code)); });     // "not in table" + its code
       if (acc.maybe.length) {
         block.appendChild(el('div', { class: 'sub', text: t('uploadMaybe') }));
         block.appendChild(el('div', { class: 'sugg' }, acc.maybe.map(function (c2) { return el('button', { type: 'button', text: c2, onclick: function () { openManual(c2); } }); })));
       }
-      if (!acc.found.length && !acc.notInSheet.length && !acc.maybe.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNone') }));
-      UsageLog.upload({ ms: Math.round(performance.now() - tStart), ocrCalls: calls, fallback: usedFallback, found: acc.found, notInSheet: acc.notInSheet, similar: acc.maybe, cancelled: !!uploadCancel });
+      if (!acc.found.length && !acc.notInSheet.length && !acc.maybe.length && !acc.barcodes.length) block.appendChild(el('div', { class: 'sub', text: t('uploadNone') }));
+      UsageLog.upload({ ms: Math.round(performance.now() - tStart), ocrCalls: calls, fallback: usedFallback, barcodes: acc.barcodes.map(function (b) { return b.ean + ':' + (b.code || 'miss'); }), found: acc.found, notInSheet: acc.notInSheet, similar: acc.maybe, cancelled: !!uploadCancel });
     }).catch(function (e) { block.appendChild(el('div', { class: 'status bad', text: String(e && e.message || e) })); });
   }
 
@@ -1957,7 +2066,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('logCropsToggle').onchange = function () { localStorage.setItem(LS.logCrops, this.checked ? '1' : '0'); };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
-    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); index = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
+    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
     $('setupSave').onclick = function () { saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); }); };
     $('btnManual').onclick = function () { openManual(''); };
     $('manualClose').onclick = function () { $('manual').hidden = true; kick(); };
@@ -1984,12 +2093,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function boot() {
     applyTheme(); applyScale(); wire(); loadCache(); applyLang(); layout();
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+    barcodeTick();                                      // runs all the time, reads only while the camera is scanning
     var importing = checkHashImport();
     if (!localStorage.getItem(LS.src)) { if (!importing) $('setup').hidden = false; return; }
     if (navigator.onLine) refreshData().catch(function () {}); else showDataBanner();
     startAfterSetup();
   }
-  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, results: tracker.visible(Date.now()).map(function (r) { return { code: r.code, found: r.found, stale: r.stale, track: r.trackId }; }), tracks: tracker.tracks.length, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
+  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, results: tracker.visible(Date.now()).map(function (r) { return { code: r.code, found: r.found, stale: r.stale, track: r.trackId, ean: r.ean, size: r.size }; }), tracks: tracker.tracks.length,
+      barcodes: barcodes && barcodes.size, barcodeDecoder: bdKind, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
   boot();
 })();
 </script>
