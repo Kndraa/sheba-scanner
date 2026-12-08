@@ -288,28 +288,19 @@ var Core = (function () {
     return rows;
   }
 
-  // Accepts: published-CSV text, or JSON from apps-script.gs ({rows:[[..]]} / [[..]] / {values:[[..]]}).
+  // Accepts: CSV text, or JSON from apps-script.gs ({rows:[[..]]}).
   // Throws Error with .code = 'html' | 'json' | 'apps-script' | 'empty'.
   function parseData(text) {
     var t = String(text || '').replace(/^﻿/, '').trim();
     var err = function (code, msg) { var e = new Error(msg || code); e.code = code; return e; };
     if (!t) throw err('empty', 'empty response');
     if (t[0] === '<') throw err('html', 'got a web page instead of data (sheet not published, or Apps Script needs "Anyone" access)');
-    var rows;
-    if (t[0] === '{' || t[0] === '[') {
-      var j;
-      try { j = JSON.parse(t); } catch (e) { throw err('json', 'bad JSON'); }
-      if (j && j.ok === false) throw err('apps-script', j.error || 'script error');
-      rows = Array.isArray(j) ? j : (j.rows || j.values || j.data);
-      if (!Array.isArray(rows)) throw err('json', 'JSON has no rows');
-      rows = rows.map(function (r) { return Array.isArray(r) ? r : (r && typeof r === 'object' ? Object.keys(r).map(function (k) { return r[k]; }) : [r]); });
-    } else {
-      var firstLine = t.slice(0, t.indexOf('\n') < 0 ? t.length : t.indexOf('\n'));
-      rows = (firstLine.indexOf('\t') >= 0 && firstLine.indexOf(',') < 0)
-        ? t.split(/\r?\n/).map(function (l) { return l.split('\t'); })
-        : parseCSV(t);
-    }
-    return rows;
+    if (t[0] !== '{') return parseCSV(t);
+    var j;
+    try { j = JSON.parse(t); } catch (e) { throw err('json', 'bad JSON'); }
+    if (j.ok === false) throw err('apps-script', j.error || 'script error');
+    if (!Array.isArray(j.rows)) throw err('json', 'JSON has no rows');
+    return j.rows;
   }
 
   // Strip rows to what the app needs (keeps the cache small): trimmed strings, no trailing empties.
@@ -844,14 +835,6 @@ var Core = (function () {
     return acc.found.length > 0;
   }
 
-  // Aggregate candidates from many OCR passes over one uploaded photo (rotations / tiles).
-  // Fallback reads of an upload (whole photo / tiles): same single-read rule as live and as uploadCollect.
-  function aggregateUpload(candLists) {
-    var acc = { found: [], notInSheet: [], maybe: [] };
-    candLists.forEach(function (list) { uploadCollect(acc, list); });
-    return acc;
-  }
-
   // ---------- image preprocessing (works on ImageData-like {data RGBA, width, height}) ----------
   // returns {data: Uint8ClampedArray (1 byte/pixel), width, height, contrast}
   function preprocess(img, opt) {
@@ -875,14 +858,11 @@ var Core = (function () {
     }
     var sharp = sharpness(g, w, h);
     if (opt.minSharpness && sharp < opt.minSharpness) return { skipped: true, sharpness: sharp, width: w, height: h, boxes: [] };
-    if (opt.invert) for (i = 0; i < n; i++) g[i] = 255 - g[i];      // light text on a dark label
     // modes: 'adaptive' = black/white by local mean; 'masked' = same clean-up, but the letters keep their
-    // grey edges (the LSTM reads thin, small fonts better that way); 'gray' = stretched grey only; 'otsu'.
+    // grey edges (the LSTM reads thin, small fonts better that way)
     var mode = opt.mode || 'adaptive', gray = g;
-    if (mode === 'adaptive' || mode === 'masked') g = adaptiveThreshold(g, w, h, opt.window || Math.max(15, Math.round(Math.min(w, h) / 8)) | 1, opt.offset == null ? 12 : opt.offset);
-    else if (mode === 'otsu') { var t = otsu(g, n); g = new Uint8ClampedArray(n); for (i = 0; i < n; i++) g[i] = gray[i] > t ? 255 : 0; }
-    var res = { data: g, width: w, height: h, contrast: contrast };
-    if (mode !== 'gray' && opt.blobs !== false) res = removeBlobs(res, { maxChar: opt.maxChar, minPix: opt.minPix });
+    g = adaptiveThreshold(g, w, h, Math.max(15, Math.round(Math.min(w, h) / 8)) | 1, opt.offset == null ? 12 : opt.offset);
+    var res = removeBlobs({ data: g, width: w, height: h, contrast: contrast }, { maxChar: opt.maxChar, minPix: opt.minPix });
     res.mode = mode; res.ink = res.data;
     if (mode === 'masked') { res.gray = gray; res.data = maskGray(gray, res.ink, w, h, 2); }
     res.sharpness = sharp;
@@ -944,20 +924,6 @@ var Core = (function () {
     var target = n * f, acc = 0;
     for (var i = 0; i < 256; i++) { acc += hist[i]; if (acc >= target) return i; }
     return 255;
-  }
-  function otsu(g, n) {
-    var hist = new Float64Array(256), i;
-    for (i = 0; i < n; i++) hist[g[i]]++;
-    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
-    var sumB = 0, wB = 0, best = 0, t = 127;
-    for (i = 0; i < 256; i++) {
-      wB += hist[i]; if (!wB) continue;
-      var wF = n - wB; if (!wF) break;
-      sumB += i * hist[i];
-      var mB = sumB / wB, mF = (sum - sumB) / wF, between = wB * wF * (mB - mF) * (mB - mF);
-      if (between > best) { best = between; t = i; }
-    }
-    return t;
   }
   // dark-on-light text: pixel is ink when darker than (local mean - offset)
   function adaptiveThreshold(g, w, h, win, offset) {
@@ -1112,7 +1078,7 @@ var Core = (function () {
     if (!angle && pre.mode !== 'masked') return pre;
     var w = pre.width, h = pre.height;
     var ink = rotateAny({ data: pre.ink || pre.data, width: w, height: h }, angle);
-    if (angle % 90 !== 0 && pre.mode !== 'gray') ink = removeBlobs(ink, { maxChar: 0.3 });
+    if (angle % 90 !== 0) ink = removeBlobs(ink, { maxChar: 0.3 });
     if (pre.mode !== 'masked') return ink;
     var g = rotateAny({ data: pre.gray, width: w, height: h }, angle);
     return { data: maskGray(g.data, ink.data, g.width, g.height, 2), width: g.width, height: g.height };
@@ -1137,9 +1103,9 @@ var Core = (function () {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
-    detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV, aggregateUpload: aggregateUpload,
+    detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan, otsu: otsu
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1148,7 +1114,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.2.3';
+  var VERSION = '1.2.4';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1294,9 +1260,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function fetchData(src) {
     var conf = Core.sourceToUrl(src);
     if (!conf) { var be = new Error('bad url'); be.code = 'badurl'; return Promise.reject(be); }
-    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
-    return fetch(conf.url, { cache: 'no-store', credentials: 'omit', redirect: 'follow', signal: ctl && ctl.signal })
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 25000);
+    return fetch(conf.url, { cache: 'no-store', credentials: 'omit', redirect: 'follow', signal: ctl.signal })
       .then(function (r) {
         if (!r.ok) { var e = new Error('http ' + r.status); e.code = 'http'; e.status = r.status; throw e; }
         return r.text();
@@ -1315,7 +1281,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var src = opts.src || localStorage.getItem(LS.src);
     if (!src) { dataState = 'none'; updateDataChip(); return Promise.resolve(false); }
     if (loading && !opts.src) return loading;
-    var prevState = dataState;
     dataState = 'loading'; updateDataChip();
     loading = fetchData(src).then(function (res) {
       var meta = { rows: res.rows, at: Date.now(), src: src, codes: res.index.codeCount, locs: res.index.locationCount };
@@ -1328,7 +1293,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }, function (e) {
       dataError = errText(e);
       dataState = index ? 'stale' : 'failed';
-      if (opts.src && prevState !== 'none' && !index) dataState = 'failed';
       updateDataChip();
       if (!opts.quiet) showDataBanner();
       throw e;
@@ -1499,36 +1463,26 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
-    try {
-      var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
-        'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
-        'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
-        'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
-        'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
-        'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
-        'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
-        'postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
-      var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-      var w = new Worker(url);
-      w.onmessage = function (ev) { var cb = prepWaiting[ev.data.id]; delete prepWaiting[ev.data.id]; if (cb) cb(ev.data); };
-      w.onerror = function () { prep = false; };
-      return w;
-    } catch (e) { return false; }
+    var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
+      'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
+      'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
+      'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
+      'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
+      'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
+      'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
+      'postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
+    var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    var w = new Worker(url);
+    w.onmessage = function (ev) { var cb = prepWaiting[ev.data.id]; delete prepWaiting[ev.data.id]; if (cb) cb(ev.data); };
+    w.onerror = function () {                 // worker crashed: fail what is waiting, start a fresh worker next call
+      var waiting = prepWaiting; prepWaiting = {}; prep = null; w.terminate();
+      Object.keys(waiting).forEach(function (id) { waiting[id]({ err: 'image worker crashed' }); });
+    };
+    return w;
   }
-  var inlineLast = null, inlinePrevThumb = null;
   function prepCall(msg, transfer) {
-    if (prep === null) prep = makePrepWorker();
-    if (!prep) {                                // no Worker support: same code on the main thread
-      try {
-        if (msg.op === 'detect') { var th = Core.thumb(msg.img); if (Core.thumbDiff(th, inlinePrevThumb) <= 4) return Promise.resolve({ same: true }); inlinePrevThumb = th; return Promise.resolve({ regions: Core.detectRegions(msg.img) }); }
-        if (msg.op === 'regions') return Promise.resolve({ regions: Core.detectRegions(msg.img) });
-        if (msg.op === 'pre') { inlineLast = Core.preprocess(msg.img, msg.opt); return Promise.resolve({ skipped: !!inlineLast.skipped, sharpness: inlineLast.sharpness, boxes: inlineLast.boxes || [] }); }
-        var p = Core.prepareRotation(inlineLast, msg.angle), n = p.width * p.height, rgba = new Uint8ClampedArray(n * 4);
-        for (var i = 0, j = 0; i < n; i++, j += 4) { rgba[j] = rgba[j + 1] = rgba[j + 2] = p.data[i]; rgba[j + 3] = 255; }
-        return Promise.resolve({ width: p.width, height: p.height, rgba: rgba });
-      } catch (e) { return Promise.reject(e); }
-    }
     return new Promise(function (res, rej) {
+      if (!prep) prep = makePrepWorker();
       var id = ++prepSeq; msg.id = id;
       prepWaiting[id] = function (d) { if (d.err) rej(new Error(d.err)); else res(d.r); };
       prep.postMessage(msg, transfer || []);
@@ -1982,7 +1936,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       return true;
     }
     showBanner(t('importAsk'), false, { label: t('importYes'), fn: function () {
-      hideBanner(); var tmp = { value: src }; saveSource(tmp, $('srcStatus'), function () { toast(t('saved')); });
+      hideBanner(); refreshData({ src: src }).then(function () { toast(t('saved')); }, function () { /* refreshData shows the error banner */ });
     } });
     return false;
   }

@@ -1,0 +1,52 @@
+// Smoke test for the Core block in index.html, using a small made-up table (no real sheet data).
+// Run: node tests/core_test.js
+const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const src = html.match(/<script id="core">([\s\S]*?)<\/script>/)[1];
+const ctx = { module: { exports: {} } };
+vm.runInNewContext(src, ctx);
+const Core = ctx.module.exports;
+const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
+
+// codes
+eq(['jz7808', 'IF9482-S', ' KK3581 ', 'JZ 7808', '.'].map(Core.normalizeCode), ['JZ7808', 'IF9482', 'KK3581', 'JZ7808', '']);
+
+// data: CSV and Apps Script JSON
+const csv = 'Location:,Dept:,Codes\nL-001,Women,JZ7808,IF9482-S\n,,KK3581\n\nL-002,,JZ7808\nL-002,Men,AB1234\n';
+const idx = Core.buildIndex(Core.compactRows(Core.parseData(csv)));
+eq(idx.byCode.JZ7808, [{ loc: 'L-001', dept: 'Women' }, { loc: 'L-002', dept: 'Men' }]);
+eq(idx.byCode.KK3581, [{ loc: 'L-001', dept: 'Women' }]);
+eq(idx.codeCount, 4);
+eq(Core.parseData('{"ok":true,"rows":[["L-001","W","JZ7808"]]}'), [['L-001', 'W', 'JZ7808']]);
+assert.throws(() => Core.parseData('<html>'), e => e.code === 'html');
+assert.throws(() => Core.parseData('{"ok":false,"error":"x"}'), e => e.code === 'apps-script');
+assert.match(Core.sourceToUrl('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit#gid=0').url, /gviz\/tq\?tqx=out:csv/);
+
+// OCR text -> candidates
+const top = s => { const c = Core.extractCandidates(s, idx)[0]; return c && c.code + ':' + c.cls; };
+eq(top('ART JZ7808 SIZE M'), 'JZ7808:strong');
+eq(top('JZ78O8'), 'JZ7808:strong');          // O read as 0
+eq(top('JZ 7808'), 'JZ7808:weak');           // joined
+eq(top('ZZ9999'), 'ZZ9999:unknown');
+eq(Core.similarCodes(idx, 'JZ7809'), ['JZ7808']);
+
+// live rule: latest sheet read wins; a not-in-sheet read needs two in a row to replace it
+const f = new Core.ScanFilter(), c = s => Core.extractCandidates(s, idx);
+eq(f.push(c('JZ7808')).result, { code: 'JZ7808', found: true });
+eq(f.push(c('KK3581')).result, { code: 'KK3581', found: true });
+eq(f.push(c('ZZ9999')).result.code, 'KK3581');
+eq(f.push(c('ZZ9999')).result, { code: 'ZZ9999', found: false });
+
+// image pipeline: six hollow "letters" (dark outlines) on white, both modes, straight and tilted
+const W = 120, H = 60, data = new Uint8ClampedArray(W * H * 4).fill(255);
+for (let k = 0; k < 6; k++) for (let y = 20; y < 40; y++) for (let x = 10 + k * 18; x < 22 + k * 18; x++) {
+  if (y > 21 && y < 38 && x > 11 + k * 18 && x < 20 + k * 18) continue;
+  const p = (y * W + x) * 4; data[p] = data[p + 1] = data[p + 2] = 20;
+}
+for (const mode of ['adaptive', 'masked']) {
+  const pre = Core.preprocess({ data, width: W, height: H }, { mode, offset: 20, flat: true });
+  assert.strictEqual(pre.data.length, W * H);
+  assert.ok(pre.boxes.length >= 6, mode + ' finds the letters');
+  for (const a of [0, 90, 30]) { const r = Core.prepareRotation(pre, a); assert.strictEqual(r.data.length, r.width * r.height); }
+}
+console.log('core_test: all passed');

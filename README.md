@@ -3,7 +3,7 @@
 Point your phone at an adidas tag and see where that item is stored, using the "Sheba clothes storage" Google Sheet (tab "טבלת ביגוד").
 The app reads the printed item code (like `JZ7808`), not the barcode. It only reads the sheet and never changes it.
 
-Works in Chrome on Android. Hebrew and English.
+Works in Chrome and Samsung Internet on Android, and Safari on iPhone. Hebrew and English.
 
 ## 1. Make the sheet readable by the app
 
@@ -23,7 +23,7 @@ Known limitation of the normal link: Google guesses one type per column. A code 
 ## 2. Put the app on GitHub Pages
 
 1. Create a repository (it can be public, because the sheet link is **not** in the code).
-2. Upload the files from the `site/` folder (`index.html`, `manifest.webmanifest`, `sw.js`, `icon-192.png`, `icon-512.png`) to the root of the repository. Another option is to rename `site/` to `docs/` and choose `/docs` in step 3. Don't upload `tests/` or `review/` to a public repository, because they contain a copy of the store's sheet data. The top-level `.gitignore` already excludes them.
+2. Upload `index.html`, `manifest.webmanifest`, `sw.js`, `icon-192.png` and `icon-512.png` to the root of the repository. Never commit a copy of the store's sheet data to a public repository.
 3. In the repository, go to **Settings → Pages → Build and deployment**. Pick **Deploy from a branch**, choose `main` and `/ (root)`, then **Save**.
 4. After about a minute the site is live at `https://<your-user>.github.io/<repo>/`.
 
@@ -61,15 +61,8 @@ Only send it to the team, because the link lets someone view the sheet.
 | `manifest.webmanifest`, `icon-*.png` | Let you add the app to the home screen |
 | `sw.js` | Offline support. Caches the app and the fixed-version text-reader files. Sheet data is stored separately by the app. |
 | `apps-script.gs` | Optional Plan C data link (read-only) |
-| `../tests/`, `../review/` | Test scripts, a local copy of the sheet data, and the results and screenshots. They sit next to `site/`, not inside it, and are kept out of git. |
+| `tests/core_test.js` | Quick test of the logic, using a small made-up table |
 
-## Testing (summary)
+## Testing
 
-Run these from the project folder, the one that contains `site/` and `tests/`.
-
-
-- `node tests/run_logic_tests.js`: tests the logic (sheet parsing, code reading rules, the "latest read wins" rule) against a copy of the real sheet.
-- `NODE_PATH=/opt/npm-tools/node_modules node tests/ocr_eval.js`: runs the app's real image preparation and reading rules on the 10 example photos. It uses the tesseract command-line tool with the same settings as the app. Results are in `tests/ocr_results_app.txt`.
-- `node tests/ui_test.js`: opens the app in headless Chrome on a 390×844 phone screen with a fake camera and a stand-in text reader. Screenshots are in `tests/screenshots/`.
-
-One difference from the real app: the build machine's text reader uses Tesseract's smaller "fast" English model. The app uses the more accurate `4.0.0_best_int` model. Real accuracy on a phone should be the same or better, and speed is untested (see the report).
+`node tests/core_test.js` checks the logic in the `<script id="core">` block: code cleanup, sheet parsing, reading OCR text, the "latest read wins" rule, and the image preparation steps. It uses a small made-up table, not the real sheet.
