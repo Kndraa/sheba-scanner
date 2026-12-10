@@ -35,7 +35,7 @@ Known limitation of the normal link: Google guesses one type per column. A code 
 4. Chrome menu (⋮) → **Add to Home screen**. After that the app opens fast and works offline with the last data it downloaded.
 
 The first time, the text reader downloads about 7 MB (from cdn.jsdelivr.net). After that it is cached on the phone.
-Phones whose browser can't read barcodes itself (iPhone, some Androids) also download a ~1 MB barcode reader once.
+Phones whose browser can't read barcodes itself (iPhone, some Androids) download a ~1 MB barcode reader once. These tags carry EAN-13 and Code 128 barcodes, and both are read.
 
 **Coworkers:** open ⚙ Settings → **Link for coworkers** → share. When they open that link on their phone, the app sets itself up.
 Only send it to the team, because the link lets someone view the sheet.
