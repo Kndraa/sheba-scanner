@@ -34,7 +34,9 @@ self.addEventListener('fetch', e => {
       let done = false;
       const finish = r => { if (!done && r) { done = true; resolve(r); } };
       const timer = setTimeout(() => fromCache().then(finish), 3000);
-      fetch(req).then(res => {
+      // no-cache: always ask GitHub whether the file changed (a tiny check when it didn't), instead of reusing the
+      // browser's own copy, which GitHub Pages allows for up to 10 minutes - so a new version shows on the next open
+      fetch(req, { cache: 'no-cache' }).then(res => {
         clearTimeout(timer);
         if (res.ok) { const copy = res.clone(); caches.open(APP_CACHE).then(c => c.put(req, copy)); }
         finish(res);
