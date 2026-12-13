@@ -82,6 +82,14 @@ button{cursor:pointer}
 .page .iconbtn{background:transparent;box-shadow:none;backdrop-filter:none}
 section.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 14px 16px;margin:0 0 14px}
 section.box h2{font-size:17px;margin:0 0 8px}
+section.box h3{font-size:15px;margin:18px 0 8px}
+#advancedBox summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin:-8px 0;cursor:pointer;list-style:none;-webkit-tap-highlight-color:transparent}
+#advancedBox summary::-webkit-details-marker{display:none}
+#advancedBox summary h2{margin:0}
+#advancedBox .chev{width:22px;height:22px;flex:none;color:var(--muted);transition:transform .2s}
+#advancedBox[open] .chev{transform:rotate(180deg)}
+#advancedBox[open] summary{margin-bottom:0}
+#advancedBox + #aboutLine{margin:12px 0 0}
 label.lbl{display:block;font-size:14px;color:var(--muted);margin:10px 0 6px}
 input.txt{width:100%;min-height:50px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:16px}
 input.txt:focus{outline:none;border-color:var(--accent)}
@@ -179,15 +187,6 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
       <div class="preview"><div class="demo" id="scaleDemo"></div></div>
     </section>
     <section class="box">
-      <h2 data-i18n="dataSource"></h2>
-      <div id="dataInfo" class="status"></div>
-      <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
-      <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
-      <div class="small" data-i18n="sourceHelp"></div>
-      <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
-      <div id="srcStatus" class="status" role="status"></div>
-    </section>
-    <section class="box">
       <h2 data-i18n="shareTitle"></h2>
       <p class="small" data-i18n="shareHelp"></p>
       <div class="row"><button id="btnShare" class="btn" type="button" data-i18n="shareBtn"></button></div>
@@ -198,19 +197,28 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
       <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
     </section>
     <section class="box">
-      <h2 data-i18n="debugging"></h2>
-      <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
-      <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+      <h2 data-i18n="dataSource"></h2>
+      <div id="dataInfo" class="status"></div>
+      <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
+      <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+      <div class="small" data-i18n="sourceHelp"></div>
+      <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
+      <div id="srcStatus" class="status" role="status"></div>
     </section>
     <section class="box">
-      <h2 data-i18n="advanced"></h2>
-      <h2 style="margin-top:0" data-i18n="logTitle"></h2>
-      <p class="small" data-i18n="logHelp"></p>
-      <div id="logInfo" class="status"></div>
-      <label class="row check" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
-      <label class="row check" style="margin:6px 0 0"><input id="logUnlimitedToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logUnlimited"></span></label>
-      <div class="row"><button id="btnShareLog" class="btn" type="button" data-i18n="logShare"></button><button id="btnClearLog" class="btn" type="button" data-i18n="logClear"></button></div>
-      <div class="row"><button id="btnClear" class="btn" type="button" data-i18n="clearData"></button></div>
+      <details id="advancedBox">
+        <summary><h2 data-i18n="advanced"></h2><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <h3 data-i18n="debugging"></h3>
+        <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
+        <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+        <h3 data-i18n="logTitle"></h3>
+        <p class="small" data-i18n="logHelp"></p>
+        <div id="logInfo" class="status"></div>
+        <label class="row check" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
+        <label class="row check" style="margin:6px 0 0"><input id="logUnlimitedToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logUnlimited"></span></label>
+        <div class="row"><button id="btnShareLog" class="btn" type="button" data-i18n="logShare"></button><button id="btnClearLog" class="btn" type="button" data-i18n="logClear"></button></div>
+        <div class="row"><button id="btnClear" class="btn" type="button" data-i18n="clearData"></button></div>
+      </details>
       <p class="small" id="aboutLine"></p>
     </section>
   </div>
@@ -1147,7 +1155,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.5';
+  var VERSION = '1.3.6';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1190,7 +1198,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadNone: 'לא נמצא מק״ט מהטבלה. נסו תמונה קרובה וחדה יותר, כשהמק״ט במרכז.', uploadMaybe: 'קריאה לא ודאית — לחצו לחיפוש ובדקו מול התווית:', uploadNotIn: 'נקרא אך לא בטבלה:',
       engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים', size: 'מידה {s}', barcodeNotInDb: 'הברקוד לא נמצא במאגר',
       logTitle: 'יומן שימוש', logHelp: 'נשמר רק בטלפון הזה ולא נשלח לשום מקום. "שיתוף היומן" יוצר קובץ שאפשר לשלוח כדי לשפר את המהירות.',
-      logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logUnlimited: 'יומן ללא הגבלה (עלול לתפוס הרבה מקום אחסון)',
+      logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא', logUnlimited: 'יומן ללא הגבלה (עלול לתפוס הרבה מקום אחסון)',
       logClearConfirm: 'למחוק את יומן השימוש?\n\nכל רשומות היומן והתמונות השמורות יימחקו מהטלפון הזה, ואי אפשר לשחזר אותן. כדי לשמור אותן, שתפו את היומן קודם.\n\nהסריקה, הנתונים מהגיליון וההגדרות לא ישתנו.',
       clearDataConfirm: 'למחוק את הנתונים השמורים?\n\nהעותק של הגיליון (מיקומים וברקודים) וקישור הגיליון יימחקו מהטלפון הזה. אחר כך האפליקציה תחזור למסך ההגדרה הראשונית, וצריך יהיה להדביק שוב את קישור הגיליון כדי לסרוק.\n\nהגיליון עצמו ב־Google לא ישתנה. יומן השימוש וההגדרות האחרות יישמרו.',
       logUnlimitedConfirm: 'להפעיל יומן ללא הגבלה?\n\nשום דבר לא יימחק מהיומן אוטומטית, והוא ימשיך לגדול כל עוד משתמשים באפליקציה. זה עלול לתפוס הרבה מקום אחסון בטלפון: בערך 1 MB לכל שעת סריקה, ובערך 50–100 MB לשעה כש"לשמור תמונות קטנות" מופעל. גם קובץ שיתוף היומן יהיה גדול באותה מידה. כשהאחסון בטלפון מתמלא, הטלפון והאפליקציה עלולים להאט.\n\nאפשר לפנות את המקום בכל רגע עם "מחיקת היומן".',
@@ -1225,7 +1233,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadNone: 'No item code from the table found. Try a closer, sharper photo with the code in the middle.', uploadMaybe: 'Unsure read — tap to look it up and check the tag:', uploadNotIn: 'Read but not in the table:',
       engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women', size: 'Size {s}', barcodeNotInDb: 'Barcode not in the database',
       logTitle: 'Usage log', logHelp: 'Kept on this phone only and never sent anywhere. "Share log" makes a file you can send to help make scanning faster.',
-      logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logUnlimited: 'Unlimited log (can take up a lot of storage)',
+      logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read', logUnlimited: 'Unlimited log (can take up a lot of storage)',
       logClearConfirm: 'Clear the usage log?\n\nAll log entries and saved images will be deleted from this phone, and they can\'t be recovered. Share the log first if you want to keep it.\n\nScanning, the sheet data and your settings stay as they are.',
       clearDataConfirm: 'Delete saved data?\n\nThe copy of the sheet (locations and barcodes) and the sheet link will be deleted from this phone. The app then goes back to the first-time setup screen, and you\'ll need to paste the sheet link again before you can scan.\n\nThe Google Sheet itself is not changed. The usage log and your other settings are kept.',
       logUnlimitedConfirm: 'Turn on the unlimited log?\n\nNothing will be deleted from the log automatically, so it keeps growing for as long as the app is used. This can take up a lot of storage on this phone: roughly 1 MB per hour of scanning, and roughly 50–100 MB per hour with "Save small images" on. The shared log file gets just as big. When the phone runs low on storage, the phone and the app can slow down.\n\nYou can free the space at any time with "Clear log".',
