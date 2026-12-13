@@ -2,7 +2,11 @@
 //  - app files (index.html, manifest, icons): network first, cached copy when offline
 //  - pinned OCR engine + barcode reader files from cdn/fastly.jsdelivr.net (exact versions, never change): cache first
 //  - the sheet data is NOT cached here (the app keeps its own copy with a timestamp)
-const APP_CACHE = 'sheba-app-v5';
+// The same file serves the normal app and the beta at …/beta/ (its own scope, so it controls the beta pages).
+// Each keeps its own app cache and only ever deletes its own old caches, so neither wipes the other's offline copy.
+const BETA = /\/beta\/sw\.js$/.test(self.location.pathname);
+const APP_PREFIX = BETA ? 'sheba-beta-app-' : 'sheba-app-';
+const APP_CACHE = APP_PREFIX + 'v5';
 const CDN_CACHE = 'sheba-cdn-v1';
 const APP_FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
@@ -10,7 +14,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(APP_FILES)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== APP_CACHE && k !== CDN_CACHE).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith(APP_PREFIX) && k !== APP_CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
@@ -27,6 +31,7 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
+  if (!BETA && /\/beta\//.test(url.pathname)) return;   // the beta's own files: its own service worker handles them
   if (url.origin === self.location.origin) {
     // network first, but on a weak signal fall back to the cached copy after 3 s
     const fromCache = () => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'));

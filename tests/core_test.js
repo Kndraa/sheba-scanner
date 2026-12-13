@@ -1,12 +1,16 @@
 // Smoke test for the Core block in index.html, using a small made-up table (no real sheet data).
 // Run: node tests/core_test.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+// Tests the normal app (index.html) and the beta (beta/index.html), whichever exist.
+const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
+for (const file of ['index.html', 'beta/index.html']) {
+const full = path.join(__dirname, '..', file);
+if (!fs.existsSync(full)) continue;
+const html = fs.readFileSync(full, 'utf8');
 const src = html.match(/<script id="core">([\s\S]*?)<\/script>/)[1];
 const ctx = { module: { exports: {} } };
 vm.runInNewContext(src, ctx);
 const Core = ctx.module.exports;
-const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
 
 // codes
 eq(['jz7808', 'IF9482-S', ' KK3581 ', 'JZ 7808', '.'].map(Core.normalizeCode), ['JZ7808', 'IF9482', 'KK3581', 'JZ7808', '']);
@@ -66,5 +70,18 @@ for (const mode of ['adaptive', 'masked']) {
   assert.strictEqual(pre.data.length, W * H);
   assert.ok(pre.boxes.length >= 6, mode + ' finds the letters');
   for (const a of [0, 90, 30]) { const r = Core.prepareRotation(pre, a); assert.strictEqual(r.data.length, r.width * r.height); }
+}
+// live angles: upside-down tries come last; two readers split the angles (A: upright pair, B: sideways pair)
+// (only in versions that have the two-reader split)
+eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
+if (Core.LiveScheduler.prototype.next.length >= 2) {
+  const sc = new Core.LiveScheduler(), A = () => sc.next([], 'A').angle, B = () => sc.next([], 'B').angle;
+  eq([A(), A(), A()], [0, 180, 0]);
+  eq([B(), B(), B()], [90, 270, 90]);
+  sc.report(270, [{ code: 'JZ7808', cls: 'strong' }], null);   // reader B found it: both follow that angle, B rests
+  eq(sc.next([], 'A').angle, 270);
+  eq(sc.next([], 'B'), null);
+}
+console.log('core_test: ' + file + ' passed');
 }
 console.log('core_test: all passed');

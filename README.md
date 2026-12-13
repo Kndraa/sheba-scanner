@@ -56,12 +56,31 @@ Only send it to the team, because the link lets someone view the sheet.
 - ⚙ Settings has, from top to bottom, the language, result card size (75–150%), the coworker link, theme, data source (with refresh), and an **Advanced** section (closed by default, tap to open) with the Debugging options and the **usage log**. The usage log is a record of how scanning went: speed, what was read, and what was shown. It stays on the phone and is never sent anywhere by itself. **Share log** makes a file you can send (`.txt`, with JSON inside). **Clear log** deletes it (after asking first). **Delete saved data** (also asks first) removes the downloaded sheet data and the sheet link, and the app goes back to setup. "Save small images" is off by default. The log keeps about the last 5,000 frames and 150 images. **Unlimited log** (off by default) keeps everything instead. It asks before it turns on, because it can take up a lot of storage on the phone: roughly 1 MB per hour of scanning, and roughly 30 MB per hour with "Save small images" on. Turning it off again deletes everything except the newest 5,000 entries and 150 images, and it asks first if that would delete anything. The data chip at the top shows when the data was last updated. Tap it to update the data now (settings are under ⚙). While the app is open it also updates by itself every 5 minutes, without clearing the result on screen. The barcodes tab (~1.5 MB) is downloaded again automatically at most once an hour.
 - The torch button appears if the phone supports it.
 
+## Beta
+
+A test version lives at the same address plus `/beta/` (for example `https://<your-user>.github.io/<repo>/beta/`).
+New changes go there first; the normal app only changes when the beta is promoted.
+
+- The beta keeps **everything separate**: its own settings, its own copy of the sheet data, its own usage log and its own offline copy. Trying it never changes the normal app. The first time you open it, paste the sheet link again (or open a coworker link made from the beta).
+- It shows "Version x.y.z-beta" at the bottom of settings, and its usage log records the same version, so beta and normal logs can't be mixed up.
+- It can be added to the home screen as a separate app called **Sheba Beta**.
+- A coworker link made in the beta opens the beta.
+- **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
+
+What is in the beta now (1.3.9-beta), compared to the normal app:
+
+- **Barcode first:** on a new label, only the barcode reader works for the first 0.5 s, at full speed; then both work side by side.
+- **Upside-down angles are tried last** in live scanning (they never found a code in the usage logs). Uploads are unchanged.
+- **Read two angles at once (experimental):** Settings → Advanced → Debugging, off by default. A second text reader tries the sideways angles while the first tries upright, at the same time. It uses more battery and about 50–100 MB more memory.
+- **Better usage log:** every result records how long it took from the label appearing (`sinceLabel`) and what found it (`won`: `barcode`, `text`, `text A` or `text B`). An item that is already on the card no longer counts as a failed scan.
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The whole app. The first `<script id="core">` block holds the logic (no screen code), and the tests run it directly. |
 | `manifest.webmanifest`, `icon-*.png` | Let you add the app to the home screen |
+| `beta/` | The beta (see "Beta"): `index.html`, `sw.js` (same file as the root one), its own `manifest.webmanifest` and icons |
 | `sw.js` | Offline support. Caches the app and the fixed-version text-reader and barcode-reader files. Sheet data is stored separately by the app. |
 | `apps-script.gs` | Optional Plan C data link (read-only) |
 | `tests/core_test.js` | Quick test of the logic, using a small made-up table |
