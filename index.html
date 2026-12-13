@@ -89,6 +89,9 @@ input.txt:focus{outline:none;border-color:var(--accent)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
 .row .btn{flex:1}
+.row.check{flex-wrap:nowrap}
+.row.check input{flex:none}
+.row.check span{flex:1;min-width:0}
 .seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden}
 .seg button{flex:1;min-height:46px;border:0;background:transparent;font-weight:600}
 .seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
@@ -196,15 +199,16 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
     </section>
     <section class="box">
       <h2 data-i18n="debugging"></h2>
-      <label class="row" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
-      <label class="row" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
+      <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
+      <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
     </section>
     <section class="box">
       <h2 data-i18n="advanced"></h2>
       <h2 style="margin-top:0" data-i18n="logTitle"></h2>
       <p class="small" data-i18n="logHelp"></p>
       <div id="logInfo" class="status"></div>
-      <label class="row" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
+      <label class="row check" style="margin:6px 0 0"><input id="logCropsToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logCrops"></span></label>
+      <label class="row check" style="margin:6px 0 0"><input id="logUnlimitedToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="logUnlimited"></span></label>
       <div class="row"><button id="btnShareLog" class="btn" type="button" data-i18n="logShare"></button><button id="btnClearLog" class="btn" type="button" data-i18n="logClear"></button></div>
       <div class="row"><button id="btnClear" class="btn" type="button" data-i18n="clearData"></button></div>
       <p class="small" id="aboutLine"></p>
@@ -1143,7 +1147,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.3';
+  var VERSION = '1.3.4';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1154,7 +1158,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops', barcodes: 'sheba.barcodes.v1' };
+  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops', logUnlimited: 'sheba.logUnlimited', barcodes: 'sheba.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
@@ -1186,7 +1190,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadNone: 'לא נמצא מק״ט מהטבלה. נסו תמונה קרובה וחדה יותר, כשהמק״ט במרכז.', uploadMaybe: 'קריאה לא ודאית — לחצו לחיפוש ובדקו מול התווית:', uploadNotIn: 'נקרא אך לא בטבלה:',
       engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים', size: 'מידה {s}', barcodeNotInDb: 'הברקוד לא נמצא במאגר',
       logTitle: 'יומן שימוש', logHelp: 'נשמר רק בטלפון הזה ולא נשלח לשום מקום. "שיתוף היומן" יוצר קובץ שאפשר לשלוח כדי לשפר את המהירות.',
-      logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logShare: 'שיתוף היומן', logClear: 'מחיקת היומן', logCleared: 'היומן נמחק',
+      logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logUnlimited: 'יומן ללא הגבלה (עלול לתפוס הרבה מקום אחסון)',
+      logUnlimitedConfirm: 'להפעיל יומן ללא הגבלה?\n\nשום דבר לא יימחק מהיומן אוטומטית, והוא ימשיך לגדול כל עוד משתמשים באפליקציה. זה עלול לתפוס הרבה מקום אחסון בטלפון: בערך 1 MB לכל שעת סריקה, ובערך 50–100 MB לשעה כש"לשמור תמונות קטנות" מופעל. גם קובץ שיתוף היומן יהיה גדול באותה מידה. כשהאחסון בטלפון מתמלא, הטלפון והאפליקציה עלולים להאט.\n\nאפשר לפנות את המקום בכל רגע עם "מחיקת היומן".',
+      logUnlimitedOff: 'לכבות את היומן ללא הגבלה?\n\nיישארו רק {n} הרשומות האחרונות ו־{c} התמונות האחרונות, וכל השאר יימחק. כדי לשמור אותו, שתפו את היומן קודם.', logShare: 'שיתוף היומן', logClear: 'מחיקת היומן', logCleared: 'היומן נמחק',
       about: 'גרסה {v} · קריאה בלבד מהגיליון'
     },
     en: {
@@ -1217,7 +1223,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       uploadNone: 'No item code from the table found. Try a closer, sharper photo with the code in the middle.', uploadMaybe: 'Unsure read — tap to look it up and check the tag:', uploadNotIn: 'Read but not in the table:',
       engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women', size: 'Size {s}', barcodeNotInDb: 'Barcode not in the database',
       logTitle: 'Usage log', logHelp: 'Kept on this phone only and never sent anywhere. "Share log" makes a file you can send to help make scanning faster.',
-      logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logShare: 'Share log', logClear: 'Clear log', logCleared: 'Log cleared',
+      logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logUnlimited: 'Unlimited log (can take up a lot of storage)',
+      logUnlimitedConfirm: 'Turn on the unlimited log?\n\nNothing will be deleted from the log automatically, so it keeps growing for as long as the app is used. This can take up a lot of storage on this phone: roughly 1 MB per hour of scanning, and roughly 50–100 MB per hour with "Save small images" on. The shared log file gets just as big. When the phone runs low on storage, the phone and the app can slow down.\n\nYou can free the space at any time with "Clear log".',
+      logUnlimitedOff: 'Turn off the unlimited log?\n\nOnly the newest {n} entries and {c} images will be kept, and everything older will be deleted. Share the log first if you want to keep it.', logShare: 'Share log', logClear: 'Clear log', logCleared: 'Log cleared',
       about: 'Version {v} · read-only from the sheet'
     }
   };
@@ -1786,7 +1794,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
   // ---------- usage log (on this phone only; nothing is sent anywhere unless the user shares the file) ----------
   // IndexedDB "sheba-log": store "entries" ({type: 'session' | 'frame' | 'scan', ...}), store "crops" (small JPEGs,
-  // only when "save crop images" is on). Capped: last 5,000 entries, last 150 crop images (~5 MB together).
+  // only when "save crop images" is on). Capped: last 5,000 entries, last 150 crop images (~5 MB together), unless
+  // "Unlimited log" is on: then nothing is trimmed until the user turns it off again or clears the log.
   // A "scan" = from the first frame with code-like text until a code is shown (or 12 s without one).
   var UsageLog = (function () {
     var MAX_ENTRIES = 5000, MAX_CROPS = 150, dbp = null, writes = 0, scan = null;
@@ -1819,12 +1828,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); };
       });
     }
-    function trim() { return db().then(function (d) { return trimStore(d, 'entries', MAX_ENTRIES).then(function () { return trimStore(d, 'crops', MAX_CROPS); }); }).catch(function () {}); }
+    function trim() { if (unlimitedOn()) return Promise.resolve(); return db().then(function (d) { return trimStore(d, 'entries', MAX_ENTRIES).then(function () { return trimStore(d, 'crops', MAX_CROPS); }); }).catch(function () {}); }
     function all(store) {
       return db().then(function (d) {
         return new Promise(function (res) { var out = [], tx = d.transaction(store, 'readonly'); tx.objectStore(store).openCursor().onsuccess = function (e) { var c = e.target.result; if (c) { out.push(c.value); c.continue(); } else res(out); }; });
       });
     }
+    function unlimitedOn() { return localStorage.getItem(LS.logUnlimited) === '1'; }
     function endScan(resultCode) {
       if (!scan) return;
       var s2 = scan; scan = null;
@@ -1833,6 +1843,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }
     return {
       cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
+      unlimitedOn: unlimitedOn, MAX_ENTRIES: MAX_ENTRIES, MAX_CROPS: MAX_CROPS,
+      trim: trim,
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
       upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
       barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) endScan('barcode ' + (info.code || info.ean)); put('entries', info); },
@@ -2038,7 +2050,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
-    $('logCropsToggle').checked = UsageLog.cropsOn(); showLogSize();
+    $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
   }
   function closeSettings() { $('settings').hidden = true; kick(); }
@@ -2088,6 +2100,23 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('btnShareLog').onclick = shareLog;
     $('btnClearLog').onclick = function () { UsageLog.clear().then(function () { showLogSize(); toast(t('logCleared')); }); };
     $('logCropsToggle').onchange = function () { localStorage.setItem(LS.logCrops, this.checked ? '1' : '0'); };
+    // Unlimited log: always ask first (it can fill the phone's storage). Turning it off trims the log back to the
+    // normal limit, which deletes older entries, so that asks too when there is more than the limit to lose.
+    $('logUnlimitedToggle').onchange = function () {
+      var box = this;
+      if (box.checked) {
+        if (!window.confirm(t('logUnlimitedConfirm'))) { box.checked = false; return; }
+        localStorage.setItem(LS.logUnlimited, '1');
+        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) { /* optional */ }
+        return;
+      }
+      UsageLog.stats().then(function (s2) {
+        if ((s2.entries > UsageLog.MAX_ENTRIES || s2.crops > UsageLog.MAX_CROPS) &&
+            !window.confirm(t('logUnlimitedOff', { n: UsageLog.MAX_ENTRIES.toLocaleString(), c: UsageLog.MAX_CROPS }))) { box.checked = true; return; }
+        localStorage.setItem(LS.logUnlimited, '0');
+        UsageLog.trim().then(showLogSize);
+      });
+    };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
