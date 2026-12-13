@@ -1147,7 +1147,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.4';
+  var VERSION = '1.3.5';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1191,6 +1191,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       engineNeeded: 'קורא הטקסט עדיין נטען…', scaleVal: '{v}%', exampleDept: 'נשים', size: 'מידה {s}', barcodeNotInDb: 'הברקוד לא נמצא במאגר',
       logTitle: 'יומן שימוש', logHelp: 'נשמר רק בטלפון הזה ולא נשלח לשום מקום. "שיתוף היומן" יוצר קובץ שאפשר לשלוח כדי לשפר את המהירות.',
       logSize: '{n} רשומות · {c} תמונות · {kb} KB', logCrops: 'לשמור תמונות קטנות של מה שנקרא (כבוי כברירת מחדל)', logUnlimited: 'יומן ללא הגבלה (עלול לתפוס הרבה מקום אחסון)',
+      logClearConfirm: 'למחוק את יומן השימוש?\n\nכל רשומות היומן והתמונות השמורות יימחקו מהטלפון הזה, ואי אפשר לשחזר אותן. כדי לשמור אותן, שתפו את היומן קודם.\n\nהסריקה, הנתונים מהגיליון וההגדרות לא ישתנו.',
+      clearDataConfirm: 'למחוק את הנתונים השמורים?\n\nהעותק של הגיליון (מיקומים וברקודים) וקישור הגיליון יימחקו מהטלפון הזה. אחר כך האפליקציה תחזור למסך ההגדרה הראשונית, וצריך יהיה להדביק שוב את קישור הגיליון כדי לסרוק.\n\nהגיליון עצמו ב־Google לא ישתנה. יומן השימוש וההגדרות האחרות יישמרו.',
       logUnlimitedConfirm: 'להפעיל יומן ללא הגבלה?\n\nשום דבר לא יימחק מהיומן אוטומטית, והוא ימשיך לגדול כל עוד משתמשים באפליקציה. זה עלול לתפוס הרבה מקום אחסון בטלפון: בערך 1 MB לכל שעת סריקה, ובערך 50–100 MB לשעה כש"לשמור תמונות קטנות" מופעל. גם קובץ שיתוף היומן יהיה גדול באותה מידה. כשהאחסון בטלפון מתמלא, הטלפון והאפליקציה עלולים להאט.\n\nאפשר לפנות את המקום בכל רגע עם "מחיקת היומן".',
       logUnlimitedOff: 'לכבות את היומן ללא הגבלה?\n\nיישארו רק {n} הרשומות האחרונות ו־{c} התמונות האחרונות, וכל השאר יימחק. כדי לשמור אותו, שתפו את היומן קודם.', logShare: 'שיתוף היומן', logClear: 'מחיקת היומן', logCleared: 'היומן נמחק',
       about: 'גרסה {v} · קריאה בלבד מהגיליון'
@@ -1224,6 +1226,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       engineNeeded: 'The text reader is still loading…', scaleVal: '{v}%', exampleDept: 'Women', size: 'Size {s}', barcodeNotInDb: 'Barcode not in the database',
       logTitle: 'Usage log', logHelp: 'Kept on this phone only and never sent anywhere. "Share log" makes a file you can send to help make scanning faster.',
       logSize: '{n} entries · {c} images · {kb} KB', logCrops: 'Save small images of what was read (off by default)', logUnlimited: 'Unlimited log (can take up a lot of storage)',
+      logClearConfirm: 'Clear the usage log?\n\nAll log entries and saved images will be deleted from this phone, and they can\'t be recovered. Share the log first if you want to keep it.\n\nScanning, the sheet data and your settings stay as they are.',
+      clearDataConfirm: 'Delete saved data?\n\nThe copy of the sheet (locations and barcodes) and the sheet link will be deleted from this phone. The app then goes back to the first-time setup screen, and you\'ll need to paste the sheet link again before you can scan.\n\nThe Google Sheet itself is not changed. The usage log and your other settings are kept.',
       logUnlimitedConfirm: 'Turn on the unlimited log?\n\nNothing will be deleted from the log automatically, so it keeps growing for as long as the app is used. This can take up a lot of storage on this phone: roughly 1 MB per hour of scanning, and roughly 50–100 MB per hour with "Save small images" on. The shared log file gets just as big. When the phone runs low on storage, the phone and the app can slow down.\n\nYou can free the space at any time with "Clear log".',
       logUnlimitedOff: 'Turn off the unlimited log?\n\nOnly the newest {n} entries and {c} images will be kept, and everything older will be deleted. Share the log first if you want to keep it.', logShare: 'Share log', logClear: 'Clear log', logCleared: 'Log cleared',
       about: 'Version {v} · read-only from the sheet'
@@ -2098,7 +2102,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('btnRefresh').onclick = function () { var st = $('srcStatus'); st.className = 'status'; st.textContent = t('dataLoading'); refreshData({ quiet: true }).then(function () { st.className = 'status ok'; st.textContent = t('loadedOk', { n: index.codeCount }); }, function (e) { st.className = 'status bad'; st.textContent = t('loadFailedNoData', { e: errText(e) }); }); };
     $('btnShare').onclick = shareLink;
     $('btnShareLog').onclick = shareLog;
-    $('btnClearLog').onclick = function () { UsageLog.clear().then(function () { showLogSize(); toast(t('logCleared')); }); };
+    $('btnClearLog').onclick = function () { if (!window.confirm(t('logClearConfirm'))) return; UsageLog.clear().then(function () { showLogSize(); toast(t('logCleared')); }); };
     $('logCropsToggle').onchange = function () { localStorage.setItem(LS.logCrops, this.checked ? '1' : '0'); };
     // Unlimited log: always ask first (it can fill the phone's storage). Turning it off trims the log back to the
     // normal limit, which deletes older entries, so that asks too when there is more than the limit to lose.
@@ -2119,7 +2123,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
-    $('btnClear').onclick = function () { localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
+    $('btnClear').onclick = function () { if (!window.confirm(t('clearDataConfirm'))) return; localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
     $('setupSave').onclick = function () { saveSource($('setupInput'), $('setupStatus'), function () { $('setup').hidden = true; startAfterSetup(); }); };
     $('btnManual').onclick = function () { openManual(''); };
     $('manualClose').onclick = function () { $('manual').hidden = true; kick(); };
