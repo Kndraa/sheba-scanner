@@ -67,12 +67,13 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now (1.3.9-beta), compared to the normal app:
+What is in the beta now (1.3.10-beta), compared to the normal app:
 
-- **Barcode first:** on a new label, only the barcode reader works for the first 0.5 s, at full speed; then both work side by side.
+- **Barcode first:** when the picture settles on a new view (a tag brought in or swapped), only the barcode reader works for the next 0.5 s, at full speed; then both work side by side. At most once every 2 s.
 - **Upside-down angles are tried last** in live scanning (they never found a code in the usage logs). Uploads are unchanged.
-- **Read two angles at once (experimental):** Settings → Advanced → Debugging, off by default. A second text reader tries the sideways angles while the first tries upright, at the same time. It uses more battery and about 50–100 MB more memory.
-- **Better usage log:** every result records how long it took from the label appearing (`sinceLabel`) and what found it (`won`: `barcode`, `text`, `text A` or `text B`). An item that is already on the card no longer counts as a failed scan.
+- **Better usage log:** every result records `sinceView`, the time in ms from the last big change of the picture (≈ when the tag was brought in) to the result, and what found it (`won`: `barcode` or `text`). Every frame records `diff`, how much the picture changed, so the "new view" detection can be tuned. An item that is already on the card no longer counts as a failed scan.
+
+(1.3.9-beta also had an experimental "read two angles at once" option. It was removed: on a real phone it made each text read 5–30 times slower.)
 
 ## Files
 

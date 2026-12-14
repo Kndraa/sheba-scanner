@@ -211,7 +211,6 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
         <h3 data-i18n="debugging"></h3>
         <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
         <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
-        <label class="row check" style="margin:6px 0 0"><input id="twoReadersToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="twoReaders"></span></label>
         <h3 data-i18n="logTitle"></h3>
         <p class="small" data-i18n="logHelp"></p>
         <div id="logInfo" class="status"></div>
@@ -658,23 +657,15 @@ var Core = (function () {
     this.tried = []; this.f = 0; this.sticky = null; this.misses = 0; this.sharpMax = []; this.skipped = 0; this.gate = opts.gate !== false;
     this.views = opts.views || LIVE_VIEWS;
   }
-  // part (two readers at once, experimental): 'A' = the estimated text angle's family (it and its upside-down twin,
-  // upright when there is no estimate), 'B' = the family turned 90 degrees (the sideways pair). Each reader keeps its
-  // own "tried lately" list. Once a rotation has worked (sticky) only one reader is needed: 'B' then gets null.
-  LiveScheduler.prototype.next = function (boxes, part) {
+  LiveScheduler.prototype.next = function (boxes) {
     var plan = rotationPlan(boxes, true), angle;
-    if (this.sticky != null && part === 'B') return null;
-    if (part && this.sticky == null) {
-      var ref = plan[0], fam = function (a) { var d = Math.abs(a - ref) % 180; return Math.min(d, 180 - d) < 45; };
-      plan = plan.filter(function (a) { return fam(a) === (part === 'A'); });
-    }
     if (this.sticky != null) {
       var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
       angle = st;
       plan.forEach(function (a) { var d = Math.abs(a - st) % 360; d = Math.min(d, 360 - d); if (d < bestD) { bestD = d; angle = a; } });
     } else {
       // first planned angle not tried lately (the plan shifts a little from frame to frame)
-      var tried = part === 'B' ? (this.triedB = this.triedB || []) : this.tried, near = function (a, b) { var d = Math.abs(a - b) % 360; return Math.min(d, 360 - d) <= 8; };
+      var tried = this.tried, near = function (a, b) { var d = Math.abs(a - b) % 360; return Math.min(d, 360 - d) <= 8; };
       angle = null;
       for (var i = 0; i < plan.length && angle == null; i++) if (!tried.some(function (t) { return near(t, plan[i]); })) angle = plan[i];
       if (angle == null) { tried.length = 0; angle = plan[0]; }
@@ -1174,7 +1165,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9';
+  var VERSION = '1.3.10';
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1190,7 +1181,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', twoReaders: NS + '.twoReaders', barcodes: NS + '.barcodes.v1' };
+  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
@@ -1215,7 +1206,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
       language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
       shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
-      advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', twoReaders: 'קריאה בשתי זוויות במקביל (ניסיוני, צורך יותר סוללה)', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
+      advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
       importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
       saved: 'נשמר', loadedOk: 'נטען: {n} מק״טים', lookupNotFound: '{c} לא נמצא בטבלה', lookupBad: 'מק״ט צריך להיות 6 תווים, למשל JZ7808',
       uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
@@ -1250,7 +1241,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
       language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
       shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
-      advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', twoReaders: 'Read two angles at once (experimental, uses more battery)', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
+      advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
       importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
       saved: 'Saved', loadedOk: 'Loaded: {n} codes', lookupNotFound: '{c} is not in the table', lookupBad: 'A code has 6 characters, e.g. JZ7808',
       uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
@@ -1560,32 +1551,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
       function (e) { ocrBusy = false; throw e; });
   }
-  // Second text reader (Settings > Advanced > Debugging > "Read two angles at once", experimental): live scanning
-  // only. Started the first time it is wanted, stopped when the option is turned off. Same engine and language
-  // file as the first reader (already cached), so nothing extra is downloaded.
-  var ocr2 = null, ocr2State = 'idle';
-  function twoReadersOn() { return localStorage.getItem(LS.twoReaders) === '1'; }
-  function initOCR2() {
-    if (ocr2State !== 'idle' || ocrState !== 'ready' || !window.Tesseract) return;
-    ocr2State = 'loading';
-    window.Tesseract.createWorker('eng', 1, { workerPath: TESS.workerPath, corePath: TESS.corePath, langPath: TESS.langPath }, OCR_INIT)
-      .then(function (w) { return w.setParameters(OCR_PARAMS).then(function () { return w; }); })
-      .then(function (w) {
-        if (!twoReadersOn()) { w.terminate(); ocr2State = 'idle'; return; }   // turned off while it was starting
-        ocr2 = w; ocr2State = 'ready';
-      }, function (e) { ocr2State = 'idle'; console.warn('second reader failed to start', e); });
-  }
-  function stopOCR2() {
-    if (ocr2) { try { ocr2.terminate(); } catch (e) { /* already gone */ } }
-    ocr2 = null; if (ocr2State === 'ready') ocr2State = 'idle';
-  }
-  function recognize2(canvas) { return ocr2.recognize(canvas, {}, { text: true, tsv: true }).then(ocrResult); }
-
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
     var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
-      'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
+      'if(m.op==="detect"){var th=Core.thumb(m.img),df=Core.thumbDiff(th,prevThumb);if(df<=4){r={same:true,diff:df};}else{prevThumb=th;r={regions:Core.detectRegions(m.img),diff:df};}}' +
       'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
       'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
       'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
@@ -1654,7 +1624,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
-        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null, twoReaders: twoReadersOn() });
+        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
@@ -1713,17 +1683,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     det.width = dw; det.height = dh;
     detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
     var dimg = detCtx.getImageData(0, 0, dw, dh);
-    var track, view, angle, angleB = null, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
+    var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
     prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer])
       .then(function (d) {
         tm.search = performance.now() - t0;
-        var before = tracker.tracks.length ? tracker.tracks.map(function (t) { return t.id; }) : [];
         tracker.update(d.same ? null : d.regions);
-        stampTracks();
         fl.regions = d.same ? 'same' : d.regions.length;
-        var fresh = tracker.tracks.some(function (t) { return t.kind === 'region' && before.indexOf(t.id) < 0; });
-        if (maybeHold(fresh) || holding()) { fl.held = Math.max(0, holdUntil - Date.now()); debug('new label: barcode first (' + fl.held + ' ms)'); return null; }
+        fl.diff = d.diff == null ? null : Math.round(d.diff);
+        var settled = noteView(d.diff);
+        if (settled) fl.newView = true;
+        if (maybeHold(settled) || holding()) { fl.held = Math.max(0, holdUntil - Date.now()); debug('new view: barcode first (' + fl.held + ' ms)'); return null; }
         track = tracker.pick(); view = track.sched.nextView();
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
@@ -1743,45 +1713,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
-        // two readers (experimental): only on a found label, or while code-like text was seen in the last 5 s, so
-        // idle scanning costs nothing extra; reader A takes the text angle's family, reader B the sideways one
-        var dual = twoReadersOn() && (track.kind !== 'center' || Date.now() - lastCodeLikeAt < 5000);
-        if (dual && ocr2State !== 'ready') { initOCR2(); dual = false; }
-        angle = track.sched.next(pre.boxes, dual ? 'A' : null).angle; fl.angle = angle;
-        var nb = dual ? track.sched.next(pre.boxes, 'B') : null;
-        angleB = nb ? nb.angle : null;
-        return prepCall({ op: 'rot', angle: angle }).then(function (rA) {
-          if (angleB == null) return { a: rA };
-          return prepCall({ op: 'rot', angle: angleB }).then(function (rB) { return { a: rA, b: rB }; });
-        });
+        angle = track.sched.next(pre.boxes).angle; fl.angle = angle;
+        return prepCall({ op: 'rot', angle: angle });
       })
-      .then(function (rr) {
-        if (!rr) return null;
-        var c = toCanvas(rr.a), cB = rr.b ? toCanvas(rr.b) : null;
+      .then(function (r) {
+        if (!r) return null;
+        var c = toCanvas(r);
         tm.prep = performance.now() - tm.p0; tm.o0 = performance.now();
         c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 };   // read by the UI test's OCR stand-in
-        if (!cB) return recognize(c).then(function (res) { res.canvas = c; return res; });
-        // the race: both read at the same time (if reader B fails it is stopped and A's read is used); the one that found a code is used (the better code if both did,
-        // the first to finish on a tie). The log records each reader's angle, time and what it found.
-        var finished = [];
-        function run(p, who, ang, cv) {
-          return p.then(function (res) { res.who = who; res.angle = ang; res.canvas = cv; res.ms = Math.round(performance.now() - tm.o0); finished.push(who); readOf(res); return res; });
-        }
-        return Promise.all([run(recognize(c), 'A', angle, c), run(recognize2(cB).catch(function (e) { console.warn('second reader failed', e); stopOCR2(); return { lines: '', text: '' }; }), 'B', angleB, cB)]).then(function (rs) {
-          var a = rs[0], b = rs[1], ra = rankOf(a), rb = rankOf(b);
-          var win = ra && rb ? 'both' : ra ? 'A' : rb ? 'B' : 'none';
-          var use = ra > rb ? a : rb > ra ? b : (finished[0] === 'B' ? b : a);
-          if (!ra && !rb) use = a;
-          fl.dual = { a: a.angle, b: b.angle, msA: a.ms, msB: b.ms, first: finished[0], found: win, used: use.who,
-            textA: String(a.text).replace(/\s+/g, ' ').trim().slice(0, 40), textB: String(b.text).replace(/\s+/g, ' ').trim().slice(0, 40) };
-          return use;
-        });
+        return recognize(c).then(function (res) { res.canvas = c; return res; });
       })
       .then(function (res) {
         if (!res) return;
         tm.ocr = performance.now() - tm.o0;
         noteFrameTime(performance.now() - t0);
-        if (res.who) { angle = res.angle; fl.angle = angle; fl.reader = res.who; }
         if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
         readOf(res);
         var cands = res.cands, codeLike = res.codeLike;
@@ -1790,8 +1735,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
         fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
         fl.codeLike = codeLike;
-        if (changed) { fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); }); fl.sinceLabel = sinceLabel(track); }
-        debug(Math.round(performance.now() - t0) + 'ms ' + (fl.dual ? '[A ' + fl.dual.a + '° ' + fl.dual.msA + 'ms / B ' + fl.dual.b + '° ' + fl.dual.msB + 'ms, used ' + fl.dual.used + '] ' : '') + 'region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
+        if (changed) { fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); }); fl.sinceView = sinceView(); }
+        debug(Math.round(performance.now() - t0) + 'ms ' + 'region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
         if (changed) renderResult();
       })
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
@@ -1817,39 +1762,34 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     res.cands = cands; res.codeLike = cands.length > 0 || Core.looksPromising(res.lines);
     return res;
   }
-  function rankOf(res) {
-    var r = 0;
-    res.cands.forEach(function (c) { r = Math.max(r, c.cls === 'strong' ? 4 : c.cls === 'weak' ? 3 : 2); });
-    return r || (res.codeLike ? 1 : 0);
-  }
-  // ---------- how long from "a label came into view" to "its result is on the card" (for the usage log) ----------
-  // Each label track gets the time it was first found. A barcode result belongs to the label it sits in (or, if it
-  // is in none, the oldest label in view); a text result to the label it was read from. null = no label was found.
-  function stampTracks() { var now = Date.now(); tracker.tracks.forEach(function (t) { if (!t.born) t.born = now; }); }
-  function liveLabels() { return tracker.tracks.filter(function (t) { return t.kind === 'region' && tracker.frame - t.seen <= 2 && t.born; }); }
-  function sinceLabel(track, pt) {
+  // ---------- "a new tag was brought into view" (picture change), for barcode-first and the usage log ----------
+  // diff = how much the small grey copy of the picture changed since the last changed frame (0-255, mean per pixel;
+  // camera noise stays under ~4). MOVE_DIFF or more = the phone or the tag is moving (a tag being swapped in); the
+  // first frame under SETTLE_DIFF after that = the picture has settled on what is now in view. Label tracks can't be
+  // used for this: the same spot keeps the same track when the tag in it is swapped, so they "live" for minutes.
+  // Every frame logs its diff so these two numbers can be tuned from real sessions.
+  var MOVE_DIFF = 20, SETTLE_DIFF = 10, lastMoveAt = 0, moving = false;
+  function noteView(diff) {
     var now = Date.now();
-    if (track && track.kind === 'region' && track.born) return now - track.born;
-    var live = liveLabels();
-    if (pt) {
-      var m = 0.05, hit = live.filter(function (t) { var b = t.box; return pt.x >= b.x - m && pt.x <= b.x + b.w + m && pt.y >= b.y - m && pt.y <= b.y + b.h + m; });
-      if (hit.length) live = hit;
-    }
-    if (!live.length) return null;
-    return now - Math.min.apply(null, live.map(function (t) { return t.born; }));
+    if (diff == null) return false;
+    if (diff >= MOVE_DIFF) { lastMoveAt = now; moving = true; return false; }
+    if (moving && diff < SETTLE_DIFF) { moving = false; return true; }   // settled on a new view
+    return false;
   }
+  // ms from the last big picture change (≈ when the tag was brought in) to now; null before the first frame
+  function sinceView() { return lastMoveAt ? Date.now() - lastMoveAt : null; }
   // ---------- barcode first ----------
   // Barcodes find most items (~0.1 s, ~9 in 10 items in the usage logs) but the text reader takes most of the CPU.
-  // When a NEW label appears, the text reader waits up to BC_FIRST_MS while the barcode loop runs flat out; a barcode
-  // result ends the wait at once. After the wait both run side by side as usual (barcode ~6/s + text reader), so a
-  // barcode that only becomes readable later (tag turned, moved closer) is still found; price stickers get the text reader. At most
-  // one wait per BC_GAP_MS, so labels that keep reappearing can't starve the text reader.
+  // When the picture settles on a new view, the text reader waits up to BC_FIRST_MS while the barcode loop runs flat
+  // out; a barcode result ends the wait at once. After the wait both run side by side as usual (barcode ~6/s + text
+  // reader), so a barcode that only becomes readable later is still found; price stickers get the text reader.
+  // At most one wait per BC_GAP_MS.
   var BC_FIRST_MS = 500, BC_GAP_MS = 2000, holdUntil = 0, holdStart = -1e9;
   function barcodeReady() { return bdReady && !!barcodes && !!index; }
   function holding() { return Date.now() < holdUntil; }
-  function maybeHold(newLabels) {
+  function maybeHold(newView) {
     var now = Date.now();
-    if (!newLabels || !barcodeReady() || holding() || now - holdStart < BC_GAP_MS) return false;
+    if (!newView || !barcodeReady() || holding() || now - holdStart < BC_GAP_MS) return false;
     holdStart = now; holdUntil = now + BC_FIRST_MS;
     return true;
   }
@@ -1917,7 +1857,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         var inHold = holding();
         var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
         if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
-          sinceLabel: changed ? sinceLabel(null, { x: b.x, y: b.y }) : undefined, inHold: inHold || undefined });
+          sinceView: changed ? sinceView() : undefined, inHold: inHold || undefined });
         if (changed) endHold();
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();
@@ -1978,13 +1918,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       if (codes.length) return codes.every(function (c) { return fresh.indexOf(c) >= 0; });
       return f.t - lastResultAt < 3000;
     }
-    // won: what produced the result - 'barcode', 'text' (one reader), or 'text A' / 'text B' (two readers racing)
+    // won: what produced the result - 'barcode' or 'text'
     function endScan(resultCode, won, since) {
       if (!scan) return;
       var s2 = scan; scan = null;
       put('entries', { type: 'scan', t: s2.start, msToResult: resultCode ? Date.now() - s2.start : null, result: resultCode || null,
-        frames: s2.frames, wasted: s2.wasted, won: resultCode ? (won || null) : null, dualFrames: s2.dual || 0,
-        sinceLabel: resultCode && since != null ? since : null });
+        frames: s2.frames, wasted: s2.wasted, won: resultCode ? (won || null) : null,
+        sinceView: resultCode && since != null ? since : null });
     }
     return {
       cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
@@ -1995,9 +1935,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) {
           lastResultAt = info.t;
           // a barcode that is shown before any code-like text was read still counts as a scan (won by the barcode)
-          if (scan) endScan('barcode ' + (info.code || info.ean), 'barcode', info.sinceLabel);
-          else put('entries', { type: 'scan', t: info.sinceLabel != null ? info.t - info.sinceLabel : info.t, msToResult: info.sinceLabel != null ? info.sinceLabel : null,
-            result: 'barcode ' + (info.code || info.ean), frames: 0, wasted: {}, won: 'barcode', dualFrames: 0, sinceLabel: info.sinceLabel != null ? info.sinceLabel : null });
+          if (scan) endScan('barcode ' + (info.code || info.ean), 'barcode', info.sinceView);
+          else put('entries', { type: 'scan', t: info.sinceView != null ? info.t - info.sinceView : info.t, msToResult: info.sinceView != null ? info.sinceView : null,
+            result: 'barcode ' + (info.code || info.ean), frames: 0, wasted: {}, won: 'barcode', sinceView: info.sinceView != null ? info.sinceView : null });
         } put('entries', info); },
       frame: function (f, canvas) {
         f.type = 'frame';
@@ -2006,10 +1946,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         // is not a new scan: counting it made every such case look like a failed scan.
         if (!scan && f.codeLike && (f.newResult || !alreadyShown(f))) scan = { start: f.t, frames: 0, wasted: {} };
         if (scan) {
-          scan.frames++; if (f.dual) scan.dual = (scan.dual || 0) + 1;
+          scan.frames++;
           var why = f.newResult ? null : f.held != null ? 'heldForBarcode' : f.blurSkipped ? 'blur' : f.error ? 'error' : !f.text ? 'noText' : !f.codeLike ? 'noCodeLikeText' : !f.cands.length ? 'codeLikeButNoCandidate' : 'candidateNotShown';
           if (why) scan.wasted[why] = (scan.wasted[why] || 0) + 1;
-          if (f.newResult && f.newResult.length) endScan(f.newResult.join(','), f.reader ? 'text ' + f.reader : 'text', f.sinceLabel);
+          if (f.newResult && f.newResult.length) endScan(f.newResult.join(','), 'text', f.sinceView);
           else if (Date.now() - scan.start > 12000) endScan(null);
         }
         if (f.newResult && f.newResult.length) lastResultAt = f.t;
@@ -2204,7 +2144,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
-    $('twoReadersToggle').checked = twoReadersOn();
     $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
   }
@@ -2272,7 +2211,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         UsageLog.trim().then(showLogSize);
       });
     };
-    $('twoReadersToggle').onchange = function () { localStorage.setItem(LS.twoReaders, this.checked ? '1' : '0'); if (!this.checked) stopOCR2(); };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { if (!window.confirm(t('clearDataConfirm'))) return; localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };

@@ -71,17 +71,8 @@ for (const mode of ['adaptive', 'masked']) {
   assert.ok(pre.boxes.length >= 6, mode + ' finds the letters');
   for (const a of [0, 90, 30]) { const r = Core.prepareRotation(pre, a); assert.strictEqual(r.data.length, r.width * r.height); }
 }
-// live angles: upside-down tries come last; two readers split the angles (A: upright pair, B: sideways pair)
-// (only in versions that have the two-reader split)
+// live angles: upside-down tries come last
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
-if (Core.LiveScheduler.prototype.next.length >= 2) {
-  const sc = new Core.LiveScheduler(), A = () => sc.next([], 'A').angle, B = () => sc.next([], 'B').angle;
-  eq([A(), A(), A()], [0, 180, 0]);
-  eq([B(), B(), B()], [90, 270, 90]);
-  sc.report(270, [{ code: 'JZ7808', cls: 'strong' }], null);   // reader B found it: both follow that angle, B rests
-  eq(sc.next([], 'A').angle, 270);
-  eq(sc.next([], 'B'), null);
-}
 console.log('core_test: ' + file + ' passed');
 }
 console.log('core_test: all passed');
