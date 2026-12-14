@@ -611,6 +611,29 @@ var Core = (function () {
   }
   function thumbDiff(a, b2) { if (!a || !b2) return 255; var s2 = 0; for (var i2 = 0; i2 < a.length; i2++) s2 += Math.abs(a[i2] - b2[i2]); return s2 / a.length; }
 
+  // ---------- "a new tag was brought into view", adapted to each phone ----------
+  // diff = how much a small grey copy of the picture changed since the previous frame (0-255 mean per pixel). How big
+  // that is while a tag is simply held depends on the phone and the hand (one real session: ~10-25 while holding a
+  // tag, ~40-80 while moving between tags, almost never under 10), so fixed thresholds don't work. This keeps the
+  // last ~10 s of diffs and judges each frame against their median m: moving = diff >= max(12, 1.25 m), settled =
+  // diff <= max(5, 0.6 m) after a moving frame. Until 8 diffs are known it uses 20 / 10.
+  function ViewDetector() { this.hist = []; this.moving = false; this.lastMoveAt = 0; }
+  ViewDetector.prototype.levels = function () {
+    if (this.hist.length < 8) return { move: 20, settle: 10, median: null };
+    var a = this.hist.map(function (h) { return h.d; }).sort(function (x, y) { return x - y; }), m = a[a.length >> 1];
+    return { move: Math.max(12, 1.25 * m), settle: Math.max(5, 0.6 * m), median: m };
+  };
+  // returns {settled: picture just settled on a new view, moving, move, settle} (thresholds used for this frame)
+  ViewDetector.prototype.push = function (diff, now) {
+    var lv = this.levels(), out = { settled: false, moving: false, move: Math.round(lv.move), settle: Math.round(lv.settle) };
+    if (diff == null || diff >= 255) { this.lastMoveAt = now; this.moving = true; out.moving = true; return out; }   // first frame
+    if (diff >= lv.move) { this.lastMoveAt = now; this.moving = true; out.moving = true; }
+    else if (this.moving && diff <= lv.settle) { this.moving = false; out.settled = true; }
+    this.hist.push({ d: diff, t: now });
+    while (this.hist.length && now - this.hist[0].t > 10000) this.hist.shift();
+    return out;
+  };
+
   // ---------- live reading rule (per tracked label) ----------
   // User decision: fast and responsive beats slow and certain ("a quick flash of a wrong code is fine, as long as
   // it shows a correct code eventually"). The big code on the card is the user's check.
@@ -1164,7 +1187,7 @@ var Core = (function () {
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1173,7 +1196,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.9.3';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1195,7 +1218,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var T = {
     he: {
       settings: 'הגדרות', close: 'סגירה', torch: 'פנס', upload: 'העלאת תמונה', typeCode: 'הקלדת מק״ט', find: 'חיפוש',
-      hintAim: 'הפנו את המצלמה אל התווית או הברקוד — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה',
+      hintAim: 'הפנו את המצלמה אל התווית או הברקוד — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה, לכ־15 ס״מ', hintTooClose: 'קרוב מדי — הרחיקו מעט את הטלפון (כ־15 ס״מ)',
       hintEngine: 'טוען את קורא הטקסט… {p}%', hintEngineFail: 'קורא הטקסט לא נטען (צריך אינטרנט בפעם הראשונה). אפשר להקליד מק״ט.',
       hintPaused: 'הסריקה מושהית', hintNoData: 'אין נתונים עדיין — פתחו הגדרות',
       camDeniedTitle: 'אין גישה למצלמה', camDenied: 'אשרו גישה למצלמה: לחצו על סמל המנעול ליד כתובת האתר ← הרשאות ← מצלמה ← אישור. בינתיים אפשר להעלות תמונה או להקליד מק״ט.',
@@ -1230,7 +1253,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     },
     en: {
       settings: 'Settings', close: 'Close', torch: 'Torch', upload: 'Upload photo', typeCode: 'Type code', find: 'Find',
-      hintAim: 'Point the camera at the tag or barcode — no need to aim', hintSmall: 'Small label? Move the phone closer to it',
+      hintAim: 'Point the camera at the tag or barcode — no need to aim', hintSmall: 'Small label? Move the phone closer, to about 15 cm', hintTooClose: 'Too close — move the phone back a little (about 15 cm)',
       hintEngine: 'Loading the text reader… {p}%', hintEngineFail: 'Text reader did not load (needs internet the first time). You can type the code.',
       hintPaused: 'Scanning paused', hintNoData: 'No data yet — open settings',
       camDeniedTitle: 'No camera access', camDenied: 'Allow the camera: tap the lock icon next to the address → Permissions → Camera → Allow. Meanwhile you can upload a photo or type the code.',
@@ -1628,15 +1651,40 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }).then(function () {
       setupTorch();
       try { var caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); } catch (e) { /* ignore */ }
-      scanning = true; scanStartAt = Date.now(); lastCodeLikeAt = Date.now(); updateHint(); kick();
+      scanning = true; scanStartAt = Date.now(); lastCodeLikeAt = Date.now(); viewDet = new Core.ViewDetector(); updateHint(); kick();
       var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
         screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
+      logCamera(track);
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
     });
+  }
+  // What camera the browser picked and what it can do (for the "picture gets worse up close" question: zoom range,
+  // focus modes and distances, and which cameras the phone lists). Labels only, never device ids.
+  function logCamera(tr) {
+    var pick = function (o, keys) { var r = {}; keys.forEach(function (k) { if (o && o[k] != null) r[k] = o[k]; }); return r; };
+    var caps = {}, set = {};
+    try { caps = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (e) { /* not supported */ }
+    try { set = tr.getSettings ? tr.getSettings() : {}; } catch (e) { /* not supported */ }
+    var info = { label: tr.label || null,
+      caps: pick(caps, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'whiteBalanceMode', 'torch', 'facingMode', 'resizeMode']),
+      settings: pick(set, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'facingMode', 'resizeMode']) };
+    var list = navigator.mediaDevices && navigator.mediaDevices.enumerateDevices ? navigator.mediaDevices.enumerateDevices() : Promise.resolve([]);
+    list.then(function (ds) {
+      info.cameras = ds.filter(function (d) { return d.kind === 'videoinput'; }).map(function (d) { return d.label || '?'; });
+    }, function () {}).then(function () { UsageLog.camera(info); });
+  }
+  // per frame: the camera's current focus distance / zoom, when the phone reports them (jumps = lens or focus changes)
+  function camNow() {
+    try {
+      var st = stream && stream.getVideoTracks()[0].getSettings(), r = null;
+      if (st && st.focusDistance != null) (r = r || {}).fd = Math.round(st.focusDistance * 1000) / 1000;
+      if (st && st.zoom != null) (r = r || {}).z = st.zoom;
+      return r;
+    } catch (e) { return null; }
   }
   function stopCamera() {
     scanning = false; clearTimeout(loopTimer);
@@ -1664,6 +1712,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     else if (ocrState === 'loading') h.textContent = t('hintEngine', { p: ocrProgress });
     else if (ocrState === 'failed') h.textContent = t('hintEngineFail');
     else if (!scanning) h.textContent = t('hintPaused');
+    else if (Date.now() < tooCloseUntil) h.textContent = t('hintTooClose');
     else if (Date.now() - scanStartAt < 6000) h.textContent = t('hintAim');
     else if (Date.now() - lastCodeLikeAt > 10000) h.textContent = t('hintSmall');
     else h.hidden = true;
@@ -1699,9 +1748,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         tracker.update(d.same ? null : d.regions);
         fl.regions = d.same ? 'same' : d.regions.length;
         fl.diff = d.diff == null ? null : Math.round(d.diff);
-        var settled = noteView(d.diff);
-        if (settled) fl.newView = true;
-        if (maybeHold(settled) || holding()) { fl.held = Math.max(0, holdUntil - Date.now()); debug('new view: barcode first (' + fl.held + ' ms)'); return null; }
+        var vw = viewDet.push(d.diff, Date.now());
+        if (vw.settled) fl.newView = true;
+        fl.thr = [vw.move, vw.settle];                           // this phone's current moving / settled levels
+        var cn = camNow(); if (cn) fl.cam = cn;
         track = tracker.pick(); view = track.sched.nextView();
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
@@ -1717,8 +1767,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) } }, [img.data.buffer]);
       })
       .then(function (pre) {
-        if (!pre) return null;                                   // text reader waiting for the barcode reader
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
+        noteCloseness(track, pre.sharpness, pre.skipped, fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2);
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
         angle = track.sched.next(pre.boxes).angle; fl.angle = angle;
@@ -1757,7 +1807,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         updateHint();
         // idle for a while (nothing code-like in view) -> slow down to save battery
         var idle = Date.now() - lastCodeLikeAt > 20000;
-        if (scanning) loopTimer = setTimeout(tick, holding() ? Math.max(20, holdUntil - Date.now()) : idle ? 600 : 20);
+        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
       });
   }
   // what one text read found: candidate codes (plus a printed EAN looked up in the barcode table) and whether it
@@ -1770,38 +1820,32 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     res.cands = cands; res.codeLike = cands.length > 0 || Core.looksPromising(res.lines);
     return res;
   }
-  // ---------- "a new tag was brought into view" (picture change), for barcode-first and the usage log ----------
-  // diff = how much the small grey copy of the picture changed since the last changed frame (0-255, mean per pixel;
-  // camera noise stays under ~4). MOVE_DIFF or more = the phone or the tag is moving (a tag being swapped in); the
-  // first frame under SETTLE_DIFF after that = the picture has settled on what is now in view. Label tracks can't be
-  // used for this: the same spot keeps the same track when the tag in it is swapped, so they "live" for minutes.
-  // Every frame logs its diff so these two numbers can be tuned from real sessions.
-  var MOVE_DIFF = 20, SETTLE_DIFF = 10, lastMoveAt = 0, moving = false;
-  function noteView(diff) {
-    var now = Date.now();
-    if (diff == null) return false;
-    if (diff >= MOVE_DIFF) { lastMoveAt = now; moving = true; return false; }
-    if (moving && diff < SETTLE_DIFF) { moving = false; return true; }   // settled on a new view
-    return false;
-  }
+  // ---------- "a new tag was brought into view" (Core.ViewDetector, adapted to this phone), for the usage log ----------
+  var viewDet = new Core.ViewDetector();
   // ms from the last big picture change (≈ when the tag was brought in) to now; null before the first frame
-  function sinceView() { return lastMoveAt ? Date.now() - lastMoveAt : null; }
-  // ---------- barcode first ----------
-  // Barcodes find most items (~0.1 s, ~9 in 10 items in the usage logs) but the text reader takes most of the CPU.
-  // When the picture settles on a new view, the text reader waits up to BC_FIRST_MS while the barcode loop runs flat
-  // out; a barcode result ends the wait at once. After the wait both run side by side as usual (barcode ~6/s + text
-  // reader), so a barcode that only becomes readable later is still found; price stickers get the text reader.
-  // At most one wait per BC_GAP_MS.
-  var BC_FIRST_MS = 500, BC_GAP_MS = 2000, holdUntil = 0, holdStart = -1e9;
-  function barcodeReady() { return bdReady && !!barcodes && !!index; }
-  function holding() { return Date.now() < holdUntil; }
-  function maybeHold(newView) {
-    var now = Date.now();
-    if (!newView || !barcodeReady() || holding() || now - holdStart < BC_GAP_MS) return false;
-    holdStart = now; holdUntil = now + BC_FIRST_MS;
-    return true;
+  function sinceView() { return viewDet.lastMoveAt ? Date.now() - viewDet.lastMoveAt : null; }
+  // ---------- "too close" hint ----------
+  // Phone cameras can't focus closer than ~7-10 cm, and many phones switch to a worse lens when something gets very
+  // close. Two cases, each needing 2 frames in a row while the picture is fairly steady (blur while moving is motion
+  // blur, not closeness): (a) the label being read covers a large area of the picture and is much blurrier than this
+  // phone's best of the last 5 s; (b) a label was big within the last 3 s and now the picture is so blurry that no
+  // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. Sizes by area, because a
+  // single line of text is often found as a wide but thin label.
+  var sharpRef = [], tooCloseRun = 0, tooCloseUntil = 0, lastBigAt = 0;
+  function noteCloseness(track, sharp, skipped, fl, steady) {
+    var now = Date.now(), b = track.box;
+    sharpRef = sharpRef.filter(function (r) { return now - r.t < 5000; });
+    if (sharp != null) sharpRef.push({ t: now, s: sharp });
+    var best = Math.max.apply(null, sharpRef.map(function (r) { return r.s; }).concat([0]));
+    var region = track.kind === 'region';
+    if (region) fl.labelSize = [Math.round(b.w * 100), Math.round(b.h * 100)];   // % of the visible picture
+    var area = b.w * b.h;
+    if (region && (area >= 0.18 || b.h >= 0.4)) lastBigAt = now;
+    var bigBlurry = steady && region && (area >= 0.3 || b.h >= 0.5) && (skipped || sharp < 0.35 * best);
+    var lostInBlur = steady && !region && now - lastBigAt < 3000 && (skipped || sharp < 0.15 * best);
+    tooCloseRun = bigBlurry || lostInBlur ? tooCloseRun + 1 : 0;
+    if (tooCloseRun >= 2) { tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
   }
-  function endHold() { if (holding()) { holdUntil = 0; kick(); } }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
 
   // ---------- barcodes (EAN-13 / UPC-A): own loop next to the OCR loop, whichever reads first shows first ----------
@@ -1862,17 +1906,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       if (b) {
         lastCodeLikeAt = Date.now();
         tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
-        var inHold = holding();
         var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
         if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
-          sinceView: changed ? sinceView() : undefined, inHold: inHold || undefined });
-        if (changed) endHold();
+          sinceView: changed ? sinceView() : undefined });
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();
       }
       lastBcEan = b ? b.ean : null;
-      // ~6/s is plenty for a barcode and leaves the CPU to the OCR loop; flat out while the text reader waits for it; idle: slower
-      setTimeout(barcodeTick, holding() ? 0 : Date.now() - lastCodeLikeAt > 20000 ? 400 : 150);
+      setTimeout(barcodeTick, Date.now() - lastCodeLikeAt > 20000 ? 400 : 150);   // ~6/s is plenty for a barcode; leaves the CPU to the OCR loop. idle: slower
     });
   }
 
@@ -1939,6 +1980,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       unlimitedOn: unlimitedOn, MAX_ENTRIES: MAX_ENTRIES, MAX_CROPS: MAX_CROPS,
       trim: trim,
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
+      camera: function (info) { info.type = 'camera'; info.t = Date.now(); put('entries', info); },
       upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
       barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) {
           lastResultAt = info.t;
@@ -1955,7 +1997,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (!scan && f.codeLike && (f.newResult || !alreadyShown(f))) scan = { start: f.t, frames: 0, wasted: {} };
         if (scan) {
           scan.frames++;
-          var why = f.newResult ? null : f.held != null ? 'heldForBarcode' : f.blurSkipped ? 'blur' : f.error ? 'error' : !f.text ? 'noText' : !f.codeLike ? 'noCodeLikeText' : !f.cands.length ? 'codeLikeButNoCandidate' : 'candidateNotShown';
+          var why = f.newResult ? null : f.blurSkipped ? 'blur' : f.error ? 'error' : !f.text ? 'noText' : !f.codeLike ? 'noCodeLikeText' : !f.cands.length ? 'codeLikeButNoCandidate' : 'candidateNotShown';
           if (why) scan.wasted[why] = (scan.wasted[why] || 0) + 1;
           if (f.newResult && f.newResult.length) endScan(f.newResult.join(','), 'text', f.sinceView);
           else if (Date.now() - scan.start > 12000) endScan(null);

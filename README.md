@@ -67,14 +67,18 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now (1.3.9.2-beta), compared to the normal app:
+What is in the beta now (1.3.9.3-beta), compared to the normal app:
 
-- **Barcode first:** when the picture settles on a new view (a tag brought in or swapped), only the barcode reader works for the next 0.5 s, at full speed; then both work side by side. At most once every 2 s.
 - **No more flashing "new" for the same tag:** one tag is often found as two labels (its text block and its barcode block). Reading the code from both used to re-show it as new many times a second; now it stays one result.
+- **"Too close" hint:** phone cameras can't focus closer than about 7–10 cm (and many switch to a worse lens up close). When a big label turns very blurry while the phone is held steady, or disappears into blur right after being big, the app shows "Too close — move the phone back a little (about 15 cm)". The "small label" hint now also says about 15 cm. The app never zooms the camera itself.
 - **Upside-down angles are tried last** in live scanning (they never found a code in the usage logs). Uploads are unchanged.
-- **Better usage log:** every result records `sinceView`, the time in ms from the last big change of the picture (≈ when the tag was brought in) to the result, and what found it (`won`: `barcode` or `text`). Every frame records `diff`, how much the picture changed, so the "new view" detection can be tuned. An item that is already on the card no longer counts as a failed scan.
+- **Better usage log:**
+  - every result records `sinceView`: the time in ms from the last big picture change (≈ when the tag was brought in) to the result, and what found it (`won`: `barcode` or `text`);
+  - "a tag was brought in" adapts to each phone: the app keeps the last 10 s of picture changes and judges each frame against their middle value, so shaky and steady hands both work. Every frame records the change (`diff`) and the levels used (`thr`: moving, settled);
+  - a `camera` entry per session (which camera the browser picked, its zoom range, focus modes and distances, and the phone's list of cameras by name; never device ids), and per frame the camera's current focus distance and zoom when the phone reports them (`cam`), plus the size of the label being read (`labelSize`, % of the picture);
+  - an item that is already on the card no longer counts as a failed scan.
 
-(1.3.9-beta also had an experimental "read two angles at once" option. It was removed: on a real phone it made each text read 5–30 times slower.)
+Removed from earlier betas: "read two angles at once" (made each text read 5–30 times slower on a real phone) and "barcode first" (paused the text reader 21 times across two sessions without a single barcode win during a pause).
 
 ## Files
 

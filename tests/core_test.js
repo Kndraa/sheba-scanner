@@ -82,6 +82,16 @@ if (file.startsWith('beta/')) {
   eq(t2.visible(1700).map(r => r.code), ['KK3581']);
   assert.ok(!t2.report(t2.center, 0, c('KK3581'), null, 1800));   // the centre fallback reading the same code changes nothing
 }
+// new-tag detection adapts to the phone: with a shaky hand (holding ~15-25, moving ~45-70) it still finds the settle
+if (Core.ViewDetector) {
+  const vd = new Core.ViewDetector(); let t = 0, settles = 0;
+  const feed = ds => ds.forEach(d => { t += 300; if (vd.push(d, t).settled) settles++; });
+  feed([255, 50, 60, 45, 55, 20, 18, 22, 25, 15]);            // first tag: moving, then held (warming up on fixed levels)
+  feed([60, 70, 55, 48, 65, 18, 22, 16, 24, 19, 21]);         // second tag: moving, then held
+  assert.ok(settles >= 2, 'one settle per tag');
+  const lv = vd.levels(); assert.ok(lv.move > 30 && lv.settle >= 15 && lv.settle < 30, JSON.stringify(lv));
+  assert.ok(t - vd.lastMoveAt <= 1800 && t - vd.lastMoveAt >= 1500);   // last big move was ~6 frames ago
+}
 // live angles: upside-down tries come last
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
 console.log('core_test: ' + file + ' passed');
