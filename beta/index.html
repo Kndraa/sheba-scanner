@@ -208,6 +208,12 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
     <section class="box">
       <details id="advancedBox">
         <summary><h2 data-i18n="advanced"></h2><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <h3 data-i18n="camera"></h3>
+        <label class="row check" style="margin:0"><input id="fixedCamToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="fixedCam"></span></label>
+        <div id="fixedCamBox" hidden>
+          <select id="fixedCamSelect" class="txt" style="margin-top:8px;width:100%;min-height:44px;font-size:16px"></select>
+          <p class="small" id="fixedCamNote"></p>
+        </div>
         <h3 data-i18n="debugging"></h3>
         <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
         <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
@@ -1196,7 +1202,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9.3';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.9.4';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1212,7 +1218,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
+  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', fixedCam: NS + '.fixedCam', fixedCamId: NS + '.fixedCamId', barcodes: NS + '.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
@@ -1237,7 +1243,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
       language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
       shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
-      advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
+      advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', camera: 'מצלמה',
+      fixedCam: 'מצלמה אחורית קבועה (בלי החלפת עדשות מקרוב)', fixedCamHelp: 'בחרו את המצלמה שנשארת הכי חדה כשהתווית קרובה. אוטומטי = הניחוש של האפליקציה.',
+      fixedCamAuto: 'אוטומטי ({name})', fixedCamOnlyOne: 'הטלפון מציג לדפדפן רק מצלמה אחורית אחת, ולכן אי אפשר לקבע אותה כאן.', fixedCamNoNames: 'שמות המצלמות יופיעו אחרי שהמצלמה תופעל.', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
       importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
       saved: 'נשמר', loadedOk: 'נטען: {n} מק״טים', lookupNotFound: '{c} לא נמצא בטבלה', lookupBad: 'מק״ט צריך להיות 6 תווים, למשל JZ7808',
       uploadTitle: 'תוצאות התמונה', uploadMore: 'תמונה נוספת', cancel: 'ביטול', uploadWorking: 'קורא תמונה {i}/{n} · שלב {p}/{q}',
@@ -1272,7 +1280,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
       language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
       shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
-      advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
+      advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', camera: 'Camera',
+      fixedCam: 'Use one fixed back camera (no lens switching up close)', fixedCamHelp: 'Pick the camera that stays sharpest when the tag is close. Auto = the app\'s best guess.',
+      fixedCamAuto: 'Auto ({name})', fixedCamOnlyOne: 'This phone shows only one back camera to the browser, so it can\'t be fixed here.', fixedCamNoNames: 'Camera names appear once the camera has started.', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
       importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
       saved: 'Saved', loadedOk: 'Loaded: {n} codes', lookupNotFound: '{c} is not in the table', lookupBad: 'A code has 6 characters, e.g. JZ7808',
       uploadTitle: 'Photo results', uploadMore: 'Another photo', cancel: 'Cancel', uploadWorking: 'Reading photo {i}/{n} · step {p}/{q}',
@@ -1640,8 +1650,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     camErrorKind = null; $('camMsg').hidden = true;
     if (!window.isSecureContext) { showCamError('insecure'); return Promise.resolve(); }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showCamError('none'); return Promise.resolve(); }
-    var want = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
-    return navigator.mediaDevices.getUserMedia(want).catch(function (e) {
+    var want = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }, usedId = null;
+    return (fixedCamOn() ? pickFixedCamera() : Promise.resolve(null)).then(function (id) {
+      usedId = id;
+      if (!id) return navigator.mediaDevices.getUserMedia(want);
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+        .catch(function () { usedId = null; return navigator.mediaDevices.getUserMedia(want); });   // that camera is gone: the normal one
+    }).catch(function (e) {
       if (e && (e.name === 'OverconstrainedError' || e.name === 'NotReadableError')) return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
       throw e;
     }).then(function (s) {
@@ -1657,11 +1672,62 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
         screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
       logCamera(track);
+      // fixed camera wanted but the names weren't known before the first start (no camera permission yet): now they
+      // are, so switch to it once
+      if (fixedCamOn() && !usedId && !fixedRetried) {
+        fixedRetried = true;
+        pickFixedCamera().then(function (id) {
+          var cur = ''; try { cur = track.getSettings().deviceId || ''; } catch (e) { /* ignore */ }
+          if (id && id !== cur) { stopCamera(); startCamera(); }
+        });
+      }
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
     });
   }
+  // ---------- fixed back camera (Settings > Advanced > Camera, off by default) ----------
+  // Many phones combine several lenses into one "camera" and switch to the ultra-wide / macro lens when something is
+  // very close, which can make the picture suddenly worse. With this on, the app opens one specific back camera.
+  // iPhones name their cameras ("Back Camera" = the main lens); most Androids don't ("camera2 0, facing back"), so
+  // the user can pick from the list and keep the one that stays sharpest up close.
+  var fixedRetried = false;
+  function fixedCamOn() { return localStorage.getItem(LS.fixedCam) === '1'; }
+  function backCameras() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve([]);
+    return navigator.mediaDevices.enumerateDevices().then(function (ds) {
+      var v = ds.filter(function (d) { return d.kind === 'videoinput' && d.deviceId; });
+      var back = v.filter(function (d) { return /back|rear|environment/i.test(d.label); });
+      if (!back.length) back = v.filter(function (d) { return d.label && !/front|user|face ?time/i.test(d.label); });
+      return back.map(function (d) { return { id: d.deviceId, label: d.label }; });
+    }, function () { return []; });
+  }
+  function autoPick(list) {
+    return list.filter(function (d) { return /^back camera$/i.test(d.label.trim()); })[0]
+      || list.filter(function (d) { return !/ultra|wide angle|dual|triple|tele|macro|depth/i.test(d.label); })[0] || list[0];
+  }
+  function pickFixedCamera() {
+    return backCameras().then(function (list) {
+      if (list.length < 2) return null;
+      var saved = localStorage.getItem(LS.fixedCamId);
+      return (list.filter(function (d) { return d.id === saved; })[0] || autoPick(list)).id;
+    });
+  }
+  function renderFixedCam() {
+    var on = fixedCamOn(); $('fixedCamToggle').checked = on; $('fixedCamBox').hidden = !on;
+    if (!on) return;
+    backCameras().then(function (list) {
+      var sel = $('fixedCamSelect'), note = $('fixedCamNote'), saved = localStorage.getItem(LS.fixedCamId) || '';
+      sel.textContent = '';
+      if (!list.length) { sel.hidden = true; note.textContent = t('fixedCamNoNames'); return; }
+      if (list.length < 2) { sel.hidden = true; note.textContent = t('fixedCamOnlyOne'); return; }
+      sel.hidden = false; note.textContent = t('fixedCamHelp');
+      sel.appendChild(el('option', { value: '' }, [t('fixedCamAuto', { name: autoPick(list).label })]));
+      list.forEach(function (d) { sel.appendChild(el('option', { value: d.id }, [d.label])); });
+      sel.value = list.some(function (d) { return d.id === saved; }) ? saved : '';
+    });
+  }
+  function restartCamera() { fixedRetried = false; if (stream) stopCamera(); startCamera(); }
   // What camera the browser picked and what it can do (for the "picture gets worse up close" question: zoom range,
   // focus modes and distances, and which cameras the phone lists). Labels only, never device ids.
   function logCamera(tr) {
@@ -1669,7 +1735,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var caps = {}, set = {};
     try { caps = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (e) { /* not supported */ }
     try { set = tr.getSettings ? tr.getSettings() : {}; } catch (e) { /* not supported */ }
-    var info = { label: tr.label || null,
+    var info = { label: tr.label || null, fixedCamera: fixedCamOn(),
       caps: pick(caps, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'whiteBalanceMode', 'torch', 'facingMode', 'resizeMode']),
       settings: pick(set, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'facingMode', 'resizeMode']) };
     var list = navigator.mediaDevices && navigator.mediaDevices.enumerateDevices ? navigator.mediaDevices.enumerateDevices() : Promise.resolve([]);
@@ -2194,6 +2260,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
+    renderFixedCam();
     $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
   }
@@ -2261,6 +2328,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         UsageLog.trim().then(showLogSize);
       });
     };
+    $('fixedCamToggle').onchange = function () { localStorage.setItem(LS.fixedCam, this.checked ? '1' : '0'); renderFixedCam(); restartCamera(); };
+    $('fixedCamSelect').onchange = function () { localStorage.setItem(LS.fixedCamId, this.value); restartCamera(); };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { if (!window.confirm(t('clearDataConfirm'))) return; localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
