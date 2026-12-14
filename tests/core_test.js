@@ -92,6 +92,21 @@ if (Core.ViewDetector) {
   const lv = vd.levels(); assert.ok(lv.move > 30 && lv.settle >= 15 && lv.settle < 30, JSON.stringify(lv));
   assert.ok(t - vd.lastMoveAt <= 1800 && t - vd.lastMoveAt >= 1500);   // last big move was ~6 frames ago
 }
+// upside-down tags: a sharp nonsense read asks for the opposite angle next; at most once per 1.5 s; not while sticky
+if (Core.LiveScheduler.prototype.flipNext) {
+  const sc = new Core.LiveScheduler();
+  eq(sc.next([]).angle, 0);
+  eq(sc.flipNext(0, 1000), 180);
+  eq(sc.next([]), { angle: 180, planLength: 4, flipped: true });
+  assert.ok(sc.next([]).angle !== 180, 'back to the plan');
+  eq(sc.flipNext(90, 1500), null);                               // too soon after the last flip (1 s)
+  sc.report(90, [{ code: 'JZ7808', cls: 'strong' }], null);       // an angle works -> no flipping
+  eq(sc.flipNext(90, 5000), null);
+}
+if (Core.looksUpsideDown) {   // real upside-down reads from the logs vs fabric / blur reads
+  eq(['959LL 0CE S66VZ', '2 088 08 S094', 'S088Z 086E 82094M', '08665 89LEZ'].map(Core.looksUpsideDown), [true, true, true, true]);
+  eq(['LF FL 3 A F W P YR Y PA FA 45', 'A XW EN PI', 'N WR N 5 TY J', 'KK'].map(Core.looksUpsideDown), [false, false, false, false]);
+}
 // live angles: upside-down tries come last
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
 console.log('core_test: ' + file + ' passed');

@@ -684,6 +684,11 @@ var Core = (function () {
   }
   LiveScheduler.prototype.next = function (boxes) {
     var plan = rotationPlan(boxes, true), angle;
+    if (this.flip != null && this.sticky == null) {             // a sharp nonsense read asked for its upside-down twin
+      angle = this.flip; this.flip = null; this.tried.push(angle);
+      return { angle: angle, planLength: plan.length, flipped: true };
+    }
+    this.flip = null;
     if (this.sticky != null) {
       var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
       angle = st;
@@ -697,6 +702,23 @@ var Core = (function () {
       tried.push(angle);
     }
     return { angle: angle, planLength: plan.length };
+  };
+  // Upside-down tags: a read of a found label that gives no code but looks like upside-down text is often the code
+  // upside down (real logs: "959LL 0CE S66VZ" at 271 deg, then JZ4995 at 90 deg). Then the very next frame tries the
+  // opposite angle, instead of waiting for the upside-down tries at the end of the plan. At most once per 1 s per
+  // label; never while an angle is working (sticky). Returns the angle it will try, or null.
+  // looksUpsideDown: 6+ letters/digits with a chunk of 3+ characters holding 2+ digits - upside-down prices and codes
+  // still read as digits ("2 088 08 S094", "S088Z 086E 82094M"), fabric and blur rarely do. On four real sessions
+  // this caught 7 of 10 upside-down cases and asked for a flip on ~10% of frames.
+  function looksUpsideDown(text) {
+    var t = String(text || '').toUpperCase();
+    if (t.replace(/[^A-Z0-9]/g, '').length < 6) return false;
+    return t.split(/\s+/).some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
+  }
+  LiveScheduler.prototype.flipNext = function (angle, now) {
+    if (this.sticky != null || now - (this.flipAt || -1e9) < 1000) return null;
+    this.flipAt = now; this.flip = ((angle + 180) % 360 + 360) % 360;
+    return this.flip;
   };
   // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
   // another chance: zoom 1 = the whole region, zoom > 1 = its centre enlarged (small sewn labels).
@@ -1189,7 +1211,7 @@ var Core = (function () {
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1198,7 +1220,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9.5';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.9.6';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1742,7 +1764,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         fl.regions = d.same ? 'same' : d.regions.length;
         fl.diff = d.diff == null ? null : Math.round(d.diff);
         var vw = viewDet.push(d.diff, Date.now());
-        if (vw.moving || tracker.tracks.some(function (t) { return t.kind === 'region' && tracker.frame - t.seen <= 1; })) lastLiveAt = Date.now();
+        var labelNow = tracker.tracks.some(function (t) { return t.kind === 'region' && tracker.frame - t.seen <= 1; });
+        if (labelNow) lastLabelAt = Date.now();
+        if (vw.moving || labelNow) lastLiveAt = Date.now();
         if (vw.settled) fl.newView = true;
         fl.thr = [vw.move, vw.settle];                           // this phone's current moving / settled levels
         track = tracker.pick(); view = track.sched.nextView();
@@ -1764,7 +1788,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         noteCloseness(track, pre.sharpness, pre.skipped, fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2);
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
-        angle = track.sched.next(pre.boxes).angle; fl.angle = angle;
+        var nx = track.sched.next(pre.boxes); angle = nx.angle; fl.angle = angle;
+        if (nx.flipped) fl.flipped = true;                       // this frame is the upside-down retry
         return prepCall({ op: 'rot', angle: angle });
       })
       .then(function (r) {
@@ -1783,6 +1808,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         var cands = res.cands, codeLike = res.codeLike;
         if (codeLike) lastCodeLikeAt = Date.now();
         var changed = tracker.report(track, angle, cands, res.lines, Date.now());
+        if (!cands.length && track.kind === 'region' && Core.looksUpsideDown(res.text)) {
+          var fa = track.sched.flipNext(angle, Date.now()); if (fa != null) fl.flipNext = fa;   // try it upside down next
+        }
         fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
         fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
         fl.codeLike = codeLike;
@@ -1794,7 +1822,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
-        if (idleNow()) fl.idle = true;
+        if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
         UsageLog.frame(fl, ocrCanvas2);
         frameInFlight = false;
         drawOverlay(null);
@@ -1820,7 +1848,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // Battery saver: slow down (text reader every 0.6 s, barcodes every 0.4 s) only when nothing code-like was seen for
   // 20 s AND for the last 5 s no label was found and the picture wasn't moving. Before, the first condition alone
   // was used; code-like text is in ~1% of frames, so the app idled most of the time, also while a new tag came in.
-  var lastLiveAt = 0;
+  var lastLiveAt = 0, lastLabelAt = 0;
+  function bcFast() { return Date.now() - lastLabelAt < 1000; }
   function idleNow() { var now = Date.now(); return now - lastCodeLikeAt > 20000 && now - lastLiveAt > 5000; }
   // ---------- "too close" hint ----------
   // Phone cameras can't focus closer than ~7-10 cm, and many phones switch to a worse lens when something gets very
@@ -1911,7 +1940,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (changed) renderResult();
       }
       lastBcEan = b ? b.ean : null;
-      setTimeout(barcodeTick, idleNow() ? 400 : 150);   // ~6/s is plenty for a barcode; leaves the CPU to the OCR loop. idle: slower
+      // a label in view (last 1 s): every 75 ms (a decode takes ~0.11 s, so this is about back to back); otherwise every
+      // 150 ms; idle: every 400 ms. Frames log bcFast so its effect on text-read times can be checked.
+      setTimeout(barcodeTick, idleNow() ? 400 : bcFast() ? 75 : 150);
     });
   }
 
