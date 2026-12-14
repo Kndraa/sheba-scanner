@@ -62,14 +62,15 @@ A test version lives at the same address plus `/beta/` (for example `https://<yo
 New changes go there first; the normal app only changes when the beta is promoted.
 
 - The beta keeps **everything separate**: its own settings, its own copy of the sheet data, its own usage log and its own offline copy. Trying it never changes the normal app. The first time you open it, paste the sheet link again (or open a coworker link made from the beta).
-- It shows "Version x.y.z-beta" at the bottom of settings, and its usage log records the same version, so beta and normal logs can't be mixed up.
+- Beta builds add a fourth number to the version of the release they lead to (1.3.9 → 1.3.9.1 → 1.3.9.2 …); the normal app's version only changes when the beta is promoted. It shows "Version x.y.z.n-beta" at the bottom of settings, and its usage log records the same version, so beta and normal logs can't be mixed up.
 - It can be added to the home screen as a separate app called **Sheba Beta**.
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now (1.3.10-beta), compared to the normal app:
+What is in the beta now (1.3.9.2-beta), compared to the normal app:
 
 - **Barcode first:** when the picture settles on a new view (a tag brought in or swapped), only the barcode reader works for the next 0.5 s, at full speed; then both work side by side. At most once every 2 s.
+- **No more flashing "new" for the same tag:** one tag is often found as two labels (its text block and its barcode block). Reading the code from both used to re-show it as new many times a second; now it stays one result.
 - **Upside-down angles are tried last** in live scanning (they never found a code in the usage logs). Uploads are unchanged.
 - **Better usage log:** every result records `sinceView`, the time in ms from the last big change of the picture (≈ when the tag was brought in) to the result, and what found it (`won`: `barcode` or `text`). Every frame records `diff`, how much the picture changed, so the "new view" detection can be tuned. An item that is already on the card no longer counts as a failed scan.
 

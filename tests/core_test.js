@@ -71,6 +71,17 @@ for (const mode of ['adaptive', 'masked']) {
   assert.ok(pre.boxes.length >= 6, mode + ' finds the letters');
   for (const a of [0, 90, 30]) { const r = Core.prepareRotation(pre, a); assert.strictEqual(r.data.length, r.width * r.height); }
 }
+// one tag found as two labels (e.g. its text block and its barcode block): reading the same code from both must
+// keep ONE result and not show it as new again and again. Fixed in the beta first; drop the "if" when promoted.
+if (file.startsWith('beta/')) {
+  const t2 = new Core.RegionTracker(), regs = t2.update([{ x: 0.1, y: 0.1, w: 0.3, h: 0.15, score: 10 }, { x: 0.1, y: 0.3, w: 0.3, h: 0.15, score: 9 }]);
+  assert.ok(t2.report(regs[0], 0, c('JZ7808'), null, 1000), 'first read is new');
+  eq([1100, 1200, 1300, 1400].map((t, i) => t2.report(regs[i % 2 ? 0 : 1], 0, c('JZ7808'), null, t)), [false, false, false, false]);
+  eq(t2.visible(1500).map(r => r.code), ['JZ7808']);
+  assert.ok(t2.report(regs[0], 0, c('KK3581'), null, 1600), 'a different code on the tag is new');   // ... and replaces it
+  eq(t2.visible(1700).map(r => r.code), ['KK3581']);
+  assert.ok(!t2.report(t2.center, 0, c('KK3581'), null, 1800));   // the centre fallback reading the same code changes nothing
+}
 // live angles: upside-down tries come last
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
 console.log('core_test: ' + file + ' passed');

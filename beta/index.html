@@ -800,10 +800,18 @@ var Core = (function () {
     });
     var res = track.filter.push(cands);
     var src = (res.result && cands.filter(function (c) { return c.code === res.result.code; })[0]) || {};   // barcode reads carry ean + size
-    // already shown: same label and same barcode, or a barcode result (with its size) that a text read must not replace
-    var listed = res.result && this.results.some(function (r) {
-      return r.code === res.result.code && (r.trackId === track.id ? r.ean === src.ean : !!r.ean && !src.ean);
-    });
+    // Already on the card: the same code, unless this read is a barcode the card doesn't have yet (it adds the size).
+    // Then nothing is new. One tag is often found as two labels (its text block and its barcode block); reading the
+    // code from the other one used to remove the result and add it again as new, so the card kept flashing "new".
+    // Now the result just moves to the label that read it last (so that label's next different code replaces it),
+    // except that a barcode result stays the barcode's and a centre-fallback read never takes it from a found label.
+    var listed = res.result && this.results.filter(function (r) {
+      return r.code === res.result.code && (src.ean ? r.ean === src.ean : true);
+    })[0];
+    if (res.read && listed && listed.trackId !== track.id && listed.trackId !== 'barcode' && track.kind !== 'barcode' &&
+        (track.kind !== 'center' || listed.trackId === 'center')) {
+      var lb = track.box; listed.trackId = track.id; listed.cx = lb.x + lb.w / 2; listed.cy = lb.y + lb.h / 2;
+    }
     if (res.read && !listed) {
       var b = track.box;
       this.results = this.results.filter(function (r) {
@@ -1165,7 +1173,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.10';
+  var VERSION = '1.3.9.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
