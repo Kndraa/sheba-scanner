@@ -67,19 +67,19 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now (1.3.9.4-beta), compared to the normal app:
+What is in the beta now (1.3.9.5-beta), compared to the normal app:
 
 - **No more flashing "new" for the same tag:** one tag is often found as two labels (its text block and its barcode block). Reading the code from both used to re-show it as new many times a second; now it stays one result.
 - **"Too close" hint:** phone cameras can't focus closer than about 7–10 cm (and many switch to a worse lens up close). When a big label turns very blurry while the phone is held steady, or disappears into blur right after being big, the app shows "Too close — move the phone back a little (about 15 cm)". The "small label" hint now also says about 15 cm. The app never zooms the camera itself.
-- **Fixed back camera (Settings → Advanced → Camera, off by default):** many phones combine several lenses into one camera and switch to a worse one (ultra-wide or macro) when something gets close. With this on, the app opens one specific back camera instead. iPhones name their cameras, and the app picks "Back Camera" (the main lens). Most Androids only say "camera2 0, facing back", so the app's guess is the first one, and a list lets you try the others and keep the one that stays sharpest up close. If the phone shows the browser only one back camera, the setting says so. The usage log records whether it was on.
+- **Battery saver only when there is nothing to scan:** the app slows down (text reader every 0.6 s) only after 20 s without code-like text *and* 5 s with no label in view and the picture not moving. Before, the first condition alone was used, so it often idled while a new tag was being brought in.
 - **Upside-down angles are tried last** in live scanning (they never found a code in the usage logs). Uploads are unchanged.
 - **Better usage log:**
   - every result records `sinceView`: the time in ms from the last big picture change (≈ when the tag was brought in) to the result, and what found it (`won`: `barcode` or `text`);
-  - "a tag was brought in" adapts to each phone: the app keeps the last 10 s of picture changes and judges each frame against their middle value, so shaky and steady hands both work. Every frame records the change (`diff`) and the levels used (`thr`: moving, settled);
-  - a `camera` entry per session (which camera the browser picked, its zoom range, focus modes and distances, and the phone's list of cameras by name; never device ids), and per frame the camera's current focus distance and zoom when the phone reports them (`cam`), plus the size of the label being read (`labelSize`, % of the picture);
+  - "a tag was brought in" adapts to each phone: the app keeps the last 10 s of picture changes and judges each frame against their middle value, so shaky and steady hands both work. The levels can go down for steadier hands but are capped (moving at most 45, settled at most 25), so a long stretch of moving can't raise them until movement stops counting. Every frame records the change (`diff`), the levels used (`thr`: moving, settled) and whether the app was idling (`idle`);
+  - a `camera` entry per session (which camera the browser picked, its zoom range, focus modes and closest focus distance, and the phone's list of cameras by name; never device ids), and per frame the size of the label being read (`labelSize`, % of the picture);
   - an item that is already on the card no longer counts as a failed scan.
 
-Removed from earlier betas: "read two angles at once" (made each text read 5–30 times slower on a real phone) and "barcode first" (paused the text reader 21 times across two sessions without a single barcode win during a pause).
+Removed from earlier betas: "read two angles at once" (made each text read 5–30 times slower on a real phone), "barcode first" (paused the text reader 21 times across two sessions without a single barcode win during a pause) and "use one fixed back camera" (the test phone shows the browser only one back camera, so it couldn't help).
 
 ## Files
 
