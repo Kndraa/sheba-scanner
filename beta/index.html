@@ -1220,7 +1220,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9.6';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.9.7';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1856,8 +1856,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // close. Two cases, each needing 2 frames in a row while the picture is fairly steady (blur while moving is motion
   // blur, not closeness): (a) the label being read covers a large area of the picture and is much blurrier than this
   // phone's best of the last 5 s; (b) a label was big within the last 3 s and now the picture is so blurry that no
-  // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. Sizes by area, because a
-  // single line of text is often found as a wide but thin label.
+  // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. "Big" is by area AND
+  // tag-like proportions (width/height between 1:3 and 3:1): a single line of text is often found as a wide, thin
+  // label, and hangers / plastic edges as tall, thin ones (two false alarms in a real session came from 15x72% and
+  // 27x81% "labels").
   var sharpRef = [], tooCloseRun = 0, tooCloseUntil = 0, lastBigAt = 0;
   function noteCloseness(track, sharp, skipped, fl, steady) {
     var now = Date.now(), b = track.box;
@@ -1866,9 +1868,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var best = Math.max.apply(null, sharpRef.map(function (r) { return r.s; }).concat([0]));
     var region = track.kind === 'region';
     if (region) fl.labelSize = [Math.round(b.w * 100), Math.round(b.h * 100)];   // % of the visible picture
-    var area = b.w * b.h;
-    if (region && (area >= 0.18 || b.h >= 0.4)) lastBigAt = now;
-    var bigBlurry = steady && region && (area >= 0.3 || b.h >= 0.5) && (skipped || sharp < 0.35 * best);
+    var area = b.w * b.h, tagShape = b.w <= 3 * b.h && b.h <= 3 * b.w;
+    if (region && tagShape && area >= 0.18) lastBigAt = now;
+    var bigBlurry = steady && region && tagShape && area >= 0.3 && (skipped || sharp < 0.35 * best);
     var lostInBlur = steady && !region && now - lastBigAt < 3000 && (skipped || sharp < 0.15 * best);
     tooCloseRun = bigBlurry || lostInBlur ? tooCloseRun + 1 : 0;
     if (tooCloseRun >= 2) { tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
