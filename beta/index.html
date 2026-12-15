@@ -671,11 +671,12 @@ var Core = (function () {
   // turns in turn; once a rotation produced a code-like read it sticks to it while reads keep coming.
   // the four ways a live frame is cut + cleaned, used in turn (measured best on the test photos, see tests/)
   // (flat: even out light/shadow first, assuming a white label with dark text - see flatField)
+  // (beta: the x2.2 zoomed view was dropped - across 11 real logs the middle-of-picture zoomed views found ~4 codes
+  // per 1,000 reads against ~9 for the normal ones, and x2.2 was the slowest; one zoomed view stays for small labels)
   var LIVE_VIEWS = [
     { zoom: 1, mode: 'adaptive', offset: 20, flat: true },
     { zoom: 1.6, mode: 'masked', offset: 12, flat: true },
-    { zoom: 1, mode: 'adaptive', offset: 32, flat: true },
-    { zoom: 2.2, mode: 'masked', offset: 20, flat: true }
+    { zoom: 1, mode: 'adaptive', offset: 32, flat: true }
   ];
   function LiveScheduler(opts) {
     opts = opts || {};
@@ -710,10 +711,13 @@ var Core = (function () {
   // looksUpsideDown: 6+ letters/digits with a chunk of 3+ characters holding 2+ digits - upside-down prices and codes
   // still read as digits ("2 088 08 S094", "S088Z 086E 82094M"), fabric and blur rarely do. On four real sessions
   // this caught 7 of 10 upside-down cases and asked for a flip on ~10% of frames.
+  // Not when the read already holds a near-miss code the right way up - two letters then mostly digits, like
+  // "KF6G72" (KF6072), "KH072", "KQ8469" (KQ6469): flipping those turned away from the angle that was nearly working.
   function looksUpsideDown(text) {
-    var t = String(text || '').toUpperCase();
+    var t = String(text || '').toUpperCase(), words = t.split(/\s+/);
     if (t.replace(/[^A-Z0-9]/g, '').length < 6) return false;
-    return t.split(/\s+/).some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
+    if (words.some(function (w) { return /^[A-Z]{2}[A-Z0-9]{3,6}$/.test(w) && (w.match(/\d/g) || []).length >= 3; })) return false;
+    return words.some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
   }
   LiveScheduler.prototype.flipNext = function (angle, now) {
     if (this.sticky != null || now - (this.flipAt || -1e9) < 1000) return null;
@@ -819,13 +823,14 @@ var Core = (function () {
     return this.tracks;
   };
   // which region to read this frame: best mix of text-likeness, closeness to the centre and time since last read.
-  // The centre (with zoomed views) is read when nothing is found, and every 4th frame while no
-  // region has produced anything code-like (small sewn labels that the search misses).
+  // The centre (with zoomed views) is read when nothing is found, and every 6th frame while no
+  // region has produced anything code-like (small sewn labels that the search misses). (Beta: was every 4th; the
+  // middle found about half as many codes per read as found labels, at ~1.5x the time per frame.)
   RegionTracker.prototype.pick = function () {
     var self = this, live = this.tracks.filter(function (t) { return self.frame - t.seen <= 1; });
     this.picks++;
     var anyCands = this.tracks.some(function (t) { return self.frame - t.candAt < 8; });
-    if (!live.length || (!anyCands && this.picks % 4 === 0)) return this.center;
+    if (!live.length || (!anyCands && this.picks % 6 === 0)) return this.center;
     var best = null, bestP = -1;
     live.forEach(function (t) {
       var confirmed = self.results.some(function (r) { return (r.trackId === t.id || t.lastCodes.indexOf(r.code) >= 0) && self.frame - r.frameSeen < 2; });
@@ -1155,9 +1160,11 @@ var Core = (function () {
   }
 
   // Which rotations to try, in order: estimated line angles (and their upside-down twins), then the plain quarter turns.
-  // flipLast (live scanning): the estimated angles, upright and both sideways turns first, every upside-down
-  // version after them. In two real usage logs (~4,400 tries) upright and sideways reads found codes, upside-down
-  // attempts never did, so they only cost time. Uploads keep the old order (photos can be any way round).
+  // flipLast (live scanning): trust the estimated text direction. On 80 real crops of correctly read codes the
+  // estimate put the text in the right direction (upright/upside-down vs sideways) 80 of 80 times, as they were and
+  // turned 90 degrees. So: each estimated angle straight followed by its upside-down twin (same direction), and only
+  // then the other direction (0, 90, 270, 180) for when there is no estimate or it is wrong. Upside-down text that reads as
+  // nonsense also triggers the twin straight away (flipNext). Uploads keep the old order (photos can be any way round).
   function rotationPlan(boxes, flipLast) {
     var plan = [];
     function add(a) {
@@ -1166,10 +1173,8 @@ var Core = (function () {
     }
     var est = estimateAngles(boxes || []);
     if (flipLast) {
-      est.forEach(function (a, i) { add(a); if (i === 0) add(0); });
-      [0, 90, 270].forEach(add);
-      est.forEach(function (a) { add(a + 180); });
-      add(180);
+      est.forEach(function (a) { add(a); add(a + 180); });       // each estimate straight followed by its twin
+      [0, 90, 270, 180].forEach(add);
       return plan;
     }
     est.forEach(function (a, i) { add(a); add(a + 180); if (i === 0) add(0); });   // upright early: the usual way to hold a tag
@@ -1220,7 +1225,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9.7';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.9.8';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';

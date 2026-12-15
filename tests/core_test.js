@@ -106,9 +106,18 @@ if (Core.LiveScheduler.prototype.flipNext) {
 if (Core.looksUpsideDown) {   // real upside-down reads from the logs vs fabric / blur reads
   eq(['959LL 0CE S66VZ', '2 088 08 S094', 'S088Z 086E 82094M', '08665 89LEZ'].map(Core.looksUpsideDown), [true, true, true, true]);
   eq(['LF FL 3 A F W P YR Y PA FA 45', 'A XW EN PI', 'N WR N 5 TY J', 'KK'].map(Core.looksUpsideDown), [false, false, false, false]);
+  eq(['KF6G72 34989 27110', 'KH072 TTSWPNT ALK NOIR', 'LJ TP KQ8469 WLPNTD'].map(Core.looksUpsideDown), [false, false, false]);   // near-miss codes the right way up
 }
-// live angles: upside-down tries come last
+// live angles: without an estimate the quarter turns; with one, the estimate, its upside-down twin, then the rest
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
+if (file.startsWith('beta/')) {
+  const row = (vertical) => Array.from({ length: 8 }, (_, i) => vertical ? { cx: 50, cy: 20 + i * 14, w: 12, h: 10 } : { cx: 20 + i * 14, cy: 50, w: 10, h: 12 });
+  const ph = Core.rotationPlan(row(false), true), pv = Core.rotationPlan(row(true), true);
+  const fam = a => { a = ((a % 180) + 180) % 180; return a < 45 || a > 135 ? 'flat' : 'side'; };
+  eq([fam(ph[0]), fam(ph[1])], ['flat', 'flat']);                 // a horizontal line: upright family first, both ways up
+  eq([fam(pv[0]), fam(pv[1])], ['side', 'side']);                 // a vertical ("tall") line: sideways family first, both ways
+  eq((((pv[1] - pv[0]) % 360) + 360) % 360, 180);
+}
 console.log('core_test: ' + file + ' passed');
 }
 console.log('core_test: all passed');
