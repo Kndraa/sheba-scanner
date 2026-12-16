@@ -33,6 +33,11 @@ eq(top('JZ78O8'), 'JZ7808:strong');          // O read as 0
 eq(top('JZ 7808'), 'JZ7808:weak');           // joined
 eq(top('ZZ9999'), 'ZZ9999:unknown');
 eq(Core.similarCodes(idx, 'JZ7809'), ['JZ7808']);
+// one extra character on a sheet code ("KNG6105" for KN6105 in the logs): the beta shows it; one wrong letter stays "similar"
+if (file.startsWith('beta/')) {
+  eq(['JZG7808', 'JZ7S808', 'KKE3581'].map(top), ['JZ7808:weak', 'JZ7808:weak', 'KK3581:weak']);
+  eq(['JX7808', 'JQ7808'].map(top), ['JZ7808:fuzzy', 'JZ7808:fuzzy']);   // one wrong letter: still only "similar", never shown
+}
 
 // live rule: latest sheet read wins; a not-in-sheet read needs two in a row to replace it
 const f = new Core.ScanFilter(), c = s => Core.extractCandidates(s, idx);
