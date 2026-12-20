@@ -463,7 +463,11 @@ var Core = (function () {
   // Classify OCR text into candidates.
   //   cls 'strong'  : in sheet, a stand-alone 6-char token, not digit-first, <=2 fixes  -> shown after a repeat read
   //   cls 'weak'    : in sheet but digit-first / joined / embedded / many fixes          -> needs a repeat read
-  //   cls 'fuzzy'   : one extra char, or one wrong LETTER, away from a sheet code        -> needs a repeat, shown with a warning
+  //   cls 'weak'    : also a 7-char read that is exactly ONE sheet code plus one extra character ("KNG6105" ->
+  //                   KN6105, "JMS5556" -> JM5556). In 11 real logs 21 of 29 "similar" reads were this, all the right
+  //                   code; showing them saved ~1.7 s each and rescued one item that was never shown.
+  //   cls 'fuzzy'   : one wrong LETTER away from a sheet code (or an extra char that fits more than one code) -> only
+  //                   offered as a "similar code", never shown
   //   cls 'unknown' : clean LLDDDD token, not in the sheet                               -> "not found" after a repeat
   // Digits are never fuzzy-matched: neighbouring article numbers (LJ7576 / LJ7577) are different items.
   // input: OCR text, or lines of {text, conf} from parseTSV (then low-confidence reads are demoted)
@@ -481,8 +485,8 @@ var Core = (function () {
       if (!index) return null;
       var tries = [], i;
       if (raw.length === 7) for (i = 0; i < 7; i++) tries.push(raw.slice(0, i) + raw.slice(i + 1));
-      var hits = Object.create(null), n = 0;
-      tries.forEach(function (t) { var f = fixToken(t); if (f && f.letterFixes === 0 && index.byCode[f.code] && !hits[f.code]) { hits[f.code] = 1; n++; } });
+      var hits = Object.create(null), n = 0, extra = 0;
+      tries.forEach(function (t) { var f = fixToken(t); if (f && f.letterFixes === 0 && index.byCode[f.code] && !hits[f.code]) { hits[f.code] = 1; n++; extra++; } });
       if (raw.length === 6) {
         var tail = raw.slice(2).replace(/[OQDUILTSBZG]/g, function (ch) { return TO_DIGIT[ch]; });
         if (/^\d{4}$/.test(tail)) {
@@ -493,7 +497,8 @@ var Core = (function () {
           }
         }
       }
-      return n === 1 ? Object.keys(hits)[0] : null;        // ambiguous -> nothing
+      if (n !== 1) return null;                             // ambiguous -> nothing
+      return { code: Object.keys(hits)[0], extra: extra === 1 };   // extra: the one hit came from dropping one character
     }
     function add(raw, kind, conf) {
       var f = fixToken(raw), code, lf = 0, df = 0;
@@ -509,7 +514,10 @@ var Core = (function () {
       }
       if (kind === 'embedded') return;
       var fz = (kind === 'exact' || kind === 'long') ? fuzzy(raw) : null;
-      if (fz) { push({ code: fz, raw: raw, cls: 'fuzzy', kind: kind, fixes: 1, inSheet: true, conf: conf }); return; }
+      if (fz) {   // exactly one sheet code once one extra character is dropped -> a normal (shown) read; else "similar"
+        push({ code: fz.code, raw: raw, cls: fz.extra && !lowConf ? 'weak' : 'fuzzy', kind: fz.extra ? 'extra' : kind, fixes: 1, inSheet: true, conf: conf });
+        return;
+      }
       if (code && kind === 'exact' && !digitFirst && lf === 0 && df <= 1 && !lowConf) push({ code: code, raw: raw, cls: 'unknown', kind: kind, fixes: df, inSheet: false, conf: conf });
     }
     for (var li = 0; li < lines.length; li++) {
@@ -611,6 +619,31 @@ var Core = (function () {
   }
   function thumbDiff(a, b2) { if (!a || !b2) return 255; var s2 = 0; for (var i2 = 0; i2 < a.length; i2++) s2 += Math.abs(a[i2] - b2[i2]); return s2 / a.length; }
 
+  // ---------- "a new tag was brought into view", adapted to each phone ----------
+  // diff = how much a small grey copy of the picture changed since the previous frame (0-255 mean per pixel). How big
+  // that is while a tag is simply held depends on the phone and the hand (one real session: ~10-25 while holding a
+  // tag, ~40-80 while moving between tags, almost never under 10), so fixed thresholds don't work. This keeps the
+  // last ~10 s of diffs and judges each frame against their median m: moving = diff >= 1.25 m, settled = diff <= 0.6 m
+  // after a moving frame, each kept between a floor (steadier phones/hands adapt down to 12 / 5) and a cap (45 / 25).
+  // The cap matters: during a long stretch of moving the median itself rises, and without it real movement (40-80
+  // in the logs) stopped counting as movement. Until 8 diffs are known it uses 20 / 10.
+  function ViewDetector() { this.hist = []; this.moving = false; this.lastMoveAt = 0; }
+  ViewDetector.prototype.levels = function () {
+    if (this.hist.length < 8) return { move: 20, settle: 10, median: null };
+    var a = this.hist.map(function (h) { return h.d; }).sort(function (x, y) { return x - y; }), m = a[a.length >> 1];
+    return { move: Math.min(45, Math.max(12, 1.25 * m)), settle: Math.min(25, Math.max(5, 0.6 * m)), median: m };
+  };
+  // returns {settled: picture just settled on a new view, moving, move, settle} (thresholds used for this frame)
+  ViewDetector.prototype.push = function (diff, now) {
+    var lv = this.levels(), out = { settled: false, moving: false, move: Math.round(lv.move), settle: Math.round(lv.settle) };
+    if (diff == null || diff >= 255) { this.lastMoveAt = now; this.moving = true; out.moving = true; return out; }   // first frame
+    if (diff >= lv.move) { this.lastMoveAt = now; this.moving = true; out.moving = true; }
+    else if (this.moving && diff <= lv.settle) { this.moving = false; out.settled = true; }
+    this.hist.push({ d: diff, t: now });
+    while (this.hist.length && now - this.hist[0].t > 10000) this.hist.shift();
+    return out;
+  };
+
   // ---------- live reading rule (per tracked label) ----------
   // User decision: fast and responsive beats slow and certain ("a quick flash of a wrong code is fine, as long as
   // it shows a correct code eventually"). The big code on the card is the user's check.
@@ -646,11 +679,12 @@ var Core = (function () {
   // turns in turn; once a rotation produced a code-like read it sticks to it while reads keep coming.
   // the four ways a live frame is cut + cleaned, used in turn (measured best on the test photos, see tests/)
   // (flat: even out light/shadow first, assuming a white label with dark text - see flatField)
+  // (beta: the x2.2 zoomed view was dropped - across 11 real logs the middle-of-picture zoomed views found ~4 codes
+  // per 1,000 reads against ~9 for the normal ones, and x2.2 was the slowest; one zoomed view stays for small labels)
   var LIVE_VIEWS = [
     { zoom: 1, mode: 'adaptive', offset: 20, flat: true },
     { zoom: 1.6, mode: 'masked', offset: 12, flat: true },
-    { zoom: 1, mode: 'adaptive', offset: 32, flat: true },
-    { zoom: 2.2, mode: 'masked', offset: 20, flat: true }
+    { zoom: 1, mode: 'adaptive', offset: 32, flat: true }
   ];
   function LiveScheduler(opts) {
     opts = opts || {};
@@ -658,7 +692,12 @@ var Core = (function () {
     this.views = opts.views || LIVE_VIEWS;
   }
   LiveScheduler.prototype.next = function (boxes) {
-    var plan = rotationPlan(boxes), angle;
+    var plan = rotationPlan(boxes, true), angle;
+    if (this.flip != null && this.sticky == null) {             // a sharp nonsense read asked for its upside-down twin
+      angle = this.flip; this.flip = null; this.tried.push(angle);
+      return { angle: angle, planLength: plan.length, flipped: true };
+    }
+    this.flip = null;
     if (this.sticky != null) {
       var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
       angle = st;
@@ -672,6 +711,26 @@ var Core = (function () {
       tried.push(angle);
     }
     return { angle: angle, planLength: plan.length };
+  };
+  // Upside-down tags: a read of a found label that gives no code but looks like upside-down text is often the code
+  // upside down (real logs: "959LL 0CE S66VZ" at 271 deg, then JZ4995 at 90 deg). Then the very next frame tries the
+  // opposite angle, instead of waiting for the upside-down tries at the end of the plan. At most once per 1 s per
+  // label; never while an angle is working (sticky). Returns the angle it will try, or null.
+  // looksUpsideDown: 6+ letters/digits with a chunk of 3+ characters holding 2+ digits - upside-down prices and codes
+  // still read as digits ("2 088 08 S094", "S088Z 086E 82094M"), fabric and blur rarely do. On four real sessions
+  // this caught 7 of 10 upside-down cases and asked for a flip on ~10% of frames.
+  // Not when the read already holds a near-miss code the right way up - two letters then mostly digits, like
+  // "KF6G72" (KF6072), "KH072", "KQ8469" (KQ6469): flipping those turned away from the angle that was nearly working.
+  function looksUpsideDown(text) {
+    var t = String(text || '').toUpperCase(), words = t.split(/\s+/);
+    if (t.replace(/[^A-Z0-9]/g, '').length < 6) return false;
+    if (words.some(function (w) { return /^[A-Z]{2}[A-Z0-9]{3,6}$/.test(w) && (w.match(/\d/g) || []).length >= 3; })) return false;
+    return words.some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
+  }
+  LiveScheduler.prototype.flipNext = function (angle, now) {
+    if (this.sticky != null || now - (this.flipAt || -1e9) < 1000) return null;
+    this.flipAt = now; this.flip = ((angle + 180) % 360 + 360) % 360;
+    return this.flip;
   };
   // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
   // another chance: zoom 1 = the whole region, zoom > 1 = its centre enlarged (small sewn labels).
@@ -772,13 +831,14 @@ var Core = (function () {
     return this.tracks;
   };
   // which region to read this frame: best mix of text-likeness, closeness to the centre and time since last read.
-  // The centre (with zoomed views) is read when nothing is found, and every 4th frame while no
-  // region has produced anything code-like (small sewn labels that the search misses).
+  // The centre (with zoomed views) is read when nothing is found, and every 6th frame while no
+  // region has produced anything code-like (small sewn labels that the search misses). (Beta: was every 4th; the
+  // middle found about half as many codes per read as found labels, at ~1.5x the time per frame.)
   RegionTracker.prototype.pick = function () {
     var self = this, live = this.tracks.filter(function (t) { return self.frame - t.seen <= 1; });
     this.picks++;
     var anyCands = this.tracks.some(function (t) { return self.frame - t.candAt < 8; });
-    if (!live.length || (!anyCands && this.picks % 4 === 0)) return this.center;
+    if (!live.length || (!anyCands && this.picks % 6 === 0)) return this.center;
     var best = null, bestP = -1;
     live.forEach(function (t) {
       var confirmed = self.results.some(function (r) { return (r.trackId === t.id || t.lastCodes.indexOf(r.code) >= 0) && self.frame - r.frameSeen < 2; });
@@ -800,10 +860,18 @@ var Core = (function () {
     });
     var res = track.filter.push(cands);
     var src = (res.result && cands.filter(function (c) { return c.code === res.result.code; })[0]) || {};   // barcode reads carry ean + size
-    // already shown: same label and same barcode, or a barcode result (with its size) that a text read must not replace
-    var listed = res.result && this.results.some(function (r) {
-      return r.code === res.result.code && (r.trackId === track.id ? r.ean === src.ean : !!r.ean && !src.ean);
-    });
+    // Already on the card: the same code, unless this read is a barcode the card doesn't have yet (it adds the size).
+    // Then nothing is new. One tag is often found as two labels (its text block and its barcode block); reading the
+    // code from the other one used to remove the result and add it again as new, so the card kept flashing "new".
+    // Now the result just moves to the label that read it last (so that label's next different code replaces it),
+    // except that a barcode result stays the barcode's and a centre-fallback read never takes it from a found label.
+    var listed = res.result && this.results.filter(function (r) {
+      return r.code === res.result.code && (src.ean ? r.ean === src.ean : true);
+    })[0];
+    if (res.read && listed && listed.trackId !== track.id && listed.trackId !== 'barcode' && track.kind !== 'barcode' &&
+        (track.kind !== 'center' || listed.trackId === 'center')) {
+      var lb = track.box; listed.trackId = track.id; listed.cx = lb.x + lb.w / 2; listed.cy = lb.y + lb.h / 2;
+    }
     if (res.read && !listed) {
       var b = track.box;
       this.results = this.results.filter(function (r) {
@@ -1100,13 +1168,23 @@ var Core = (function () {
   }
 
   // Which rotations to try, in order: estimated line angles (and their upside-down twins), then the plain quarter turns.
-  function rotationPlan(boxes) {
+  // flipLast (live scanning): trust the estimated text direction. On 80 real crops of correctly read codes the
+  // estimate put the text in the right direction (upright/upside-down vs sideways) 80 of 80 times, as they were and
+  // turned 90 degrees. So: each estimated angle straight followed by its upside-down twin (same direction), and only
+  // then the other direction (0, 90, 270, 180) for when there is no estimate or it is wrong. Upside-down text that reads as
+  // nonsense also triggers the twin straight away (flipNext). Uploads keep the old order (photos can be any way round).
+  function rotationPlan(boxes, flipLast) {
     var plan = [];
     function add(a) {
       a = Math.round(((a % 360) + 360) % 360);
       if (!plan.some(function (p) { var d = Math.abs(p - a) % 360; return Math.min(d, 360 - d) < 6; })) plan.push(a);
     }
     var est = estimateAngles(boxes || []);
+    if (flipLast) {
+      est.forEach(function (a) { add(a); add(a + 180); });       // each estimate straight followed by its twin
+      [0, 90, 270, 180].forEach(add);
+      return plan;
+    }
     est.forEach(function (a, i) { add(a); add(a + 180); if (i === 0) add(0); });   // upright early: the usual way to hold a tag
     [0, 90, 270, 180].forEach(add);
     return plan;
@@ -1146,7 +1224,7 @@ var Core = (function () {
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1155,7 +1233,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.8';
+  var VERSION = '1.3.9';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
+  // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
+  var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
+  var VERSION_LABEL = VERSION + (BETA ? '-beta' : '');
+  if (BETA) document.title = 'Sheba Scanner Beta';
   var TESS = {
     script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
     workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
@@ -1166,13 +1249,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: 'sheba.source', cache: 'sheba.cache.v1', lang: 'sheba.lang', theme: 'sheba.theme', scale: 'sheba.scale', debug: 'sheba.debug', boxes: 'sheba.boxes', logCrops: 'sheba.logCrops', logUnlimited: 'sheba.logUnlimited', barcodes: 'sheba.barcodes.v1' };
+  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
     he: {
       settings: 'הגדרות', close: 'סגירה', torch: 'פנס', upload: 'העלאת תמונה', typeCode: 'הקלדת מק״ט', find: 'חיפוש',
-      hintAim: 'הפנו את המצלמה אל התווית או הברקוד — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה',
+      hintAim: 'הפנו את המצלמה אל התווית או הברקוד — אין צורך לכוון', hintSmall: 'תווית קטנה? קרבו את הטלפון אליה, לכ־15 ס״מ', hintTooClose: 'קרוב מדי — הרחיקו מעט את הטלפון (כ־15 ס״מ)',
       hintEngine: 'טוען את קורא הטקסט… {p}%', hintEngineFail: 'קורא הטקסט לא נטען (צריך אינטרנט בפעם הראשונה). אפשר להקליד מק״ט.',
       hintPaused: 'הסריקה מושהית', hintNoData: 'אין נתונים עדיין — פתחו הגדרות',
       camDeniedTitle: 'אין גישה למצלמה', camDenied: 'אשרו גישה למצלמה: לחצו על סמל המנעול ליד כתובת האתר ← הרשאות ← מצלמה ← אישור. בינתיים אפשר להעלות תמונה או להקליד מק״ט.',
@@ -1207,7 +1290,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     },
     en: {
       settings: 'Settings', close: 'Close', torch: 'Torch', upload: 'Upload photo', typeCode: 'Type code', find: 'Find',
-      hintAim: 'Point the camera at the tag or barcode — no need to aim', hintSmall: 'Small label? Move the phone closer to it',
+      hintAim: 'Point the camera at the tag or barcode — no need to aim', hintSmall: 'Small label? Move the phone closer, to about 15 cm', hintTooClose: 'Too close — move the phone back a little (about 15 cm)',
       hintEngine: 'Loading the text reader… {p}%', hintEngineFail: 'Text reader did not load (needs internet the first time). You can type the code.',
       hintPaused: 'Scanning paused', hintNoData: 'No data yet — open settings',
       camDeniedTitle: 'No camera access', camDenied: 'Allow the camera: tap the lock icon next to the address → Permissions → Camera → Allow. Meanwhile you can upload a photo or type the code.',
@@ -1272,7 +1355,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     document.querySelectorAll('[data-i18n]').forEach(function (e) { e.textContent = t(e.getAttribute('data-i18n')); });
     document.querySelectorAll('[data-i18n-aria]').forEach(function (e) { e.setAttribute('aria-label', t(e.getAttribute('data-i18n-aria'))); });
     document.querySelectorAll('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)); });
-    $('aboutLine').textContent = t('about', { v: VERSION });
+    $('aboutLine').textContent = t('about', { v: VERSION_LABEL });
     renderScaleDemo(); updateDataChip(); updateHint(); renderResult(); if (camErrorKind) showCamError(camErrorKind);
   }
   function setLang(l) { lang = l; localStorage.setItem(LS.lang, l); applyLang(); }
@@ -1526,21 +1609,21 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   // one OCR job at a time (live frames and uploads share the worker)
   var ocrBusy = false;
+  function ocrResult(r) {
+    var d = r && r.data || {};
+    var lines = d.tsv ? Core.parseTSV(d.tsv) : null;
+    return { lines: lines && lines.length ? lines : (d.text || ''), text: d.text || '' };
+  }
   function recognize(canvas) {
     ocrBusy = true;
-    return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) {
-      ocrBusy = false;
-      var d = r && r.data || {};
-      var lines = d.tsv ? Core.parseTSV(d.tsv) : null;
-      return { lines: lines && lines.length ? lines : (d.text || ''), text: d.text || '' };
-    }, function (e) { ocrBusy = false; throw e; });
+    return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
+      function (e) { ocrBusy = false; throw e; });
   }
-
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
     var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
-      'if(m.op==="detect"){var th=Core.thumb(m.img);if(Core.thumbDiff(th,prevThumb)<=4){r={same:true};}else{prevThumb=th;r={regions:Core.detectRegions(m.img)};}}' +
+      'if(m.op==="detect"){var th=Core.thumb(m.img),df=Core.thumbDiff(th,prevThumb);if(df<=4){r={same:true,diff:df};}else{prevThumb=th;r={regions:Core.detectRegions(m.img),diff:df};}}' +
       'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
       'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
       'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
@@ -1605,15 +1688,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }).then(function () {
       setupTorch();
       try { var caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); } catch (e) { /* ignore */ }
-      scanning = true; scanStartAt = Date.now(); lastCodeLikeAt = Date.now(); updateHint(); kick();
+      scanning = true; scanStartAt = Date.now(); lastCodeLikeAt = Date.now(); viewDet = new Core.ViewDetector(); updateHint(); kick();
       var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
-      UsageLog.session({ version: VERSION, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
+      UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
         screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
+      logCamera(track);
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
     });
+  }
+  // What camera the browser picked and what it can do (for the "picture gets worse up close" question: zoom range,
+  // focus modes and distances, and which cameras the phone lists). Labels only, never device ids.
+  function logCamera(tr) {
+    var pick = function (o, keys) { var r = {}; keys.forEach(function (k) { if (o && o[k] != null) r[k] = o[k]; }); return r; };
+    var caps = {}, set = {};
+    try { caps = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (e) { /* not supported */ }
+    try { set = tr.getSettings ? tr.getSettings() : {}; } catch (e) { /* not supported */ }
+    var info = { label: tr.label || null,
+      caps: pick(caps, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'whiteBalanceMode', 'torch', 'facingMode', 'resizeMode']),
+      settings: pick(set, ['width', 'height', 'frameRate', 'zoom', 'focusMode', 'focusDistance', 'exposureMode', 'facingMode', 'resizeMode']) };
+    var list = navigator.mediaDevices && navigator.mediaDevices.enumerateDevices ? navigator.mediaDevices.enumerateDevices() : Promise.resolve([]);
+    list.then(function (ds) {
+      info.cameras = ds.filter(function (d) { return d.kind === 'videoinput'; }).map(function (d) { return d.label || '?'; });
+    }, function () {}).then(function () { UsageLog.camera(info); });
   }
   function stopCamera() {
     scanning = false; clearTimeout(loopTimer);
@@ -1641,6 +1740,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     else if (ocrState === 'loading') h.textContent = t('hintEngine', { p: ocrProgress });
     else if (ocrState === 'failed') h.textContent = t('hintEngineFail');
     else if (!scanning) h.textContent = t('hintPaused');
+    else if (Date.now() < tooCloseUntil) h.textContent = t('hintTooClose');
     else if (Date.now() - scanStartAt < 6000) h.textContent = t('hintAim');
     else if (Date.now() - lastCodeLikeAt > 10000) h.textContent = t('hintSmall');
     else h.hidden = true;
@@ -1675,6 +1775,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         tm.search = performance.now() - t0;
         tracker.update(d.same ? null : d.regions);
         fl.regions = d.same ? 'same' : d.regions.length;
+        fl.diff = d.diff == null ? null : Math.round(d.diff);
+        var vw = viewDet.push(d.diff, Date.now());
+        var labelNow = tracker.tracks.some(function (t) { return t.kind === 'region' && tracker.frame - t.seen <= 1; });
+        if (labelNow) lastLabelAt = Date.now();
+        if (vw.moving || labelNow) lastLiveAt = Date.now();
+        if (vw.settled) fl.newView = true;
+        fl.thr = [vw.move, vw.settle];                           // this phone's current moving / settled levels
         track = tracker.pick(); view = track.sched.nextView();
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
@@ -1691,48 +1798,95 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       })
       .then(function (pre) {
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
+        noteCloseness(track, pre.sharpness, pre.skipped, fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2);
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
-        angle = track.sched.next(pre.boxes).angle; fl.angle = angle;
+        var nx = track.sched.next(pre.boxes); angle = nx.angle; fl.angle = angle;
+        if (nx.flipped) fl.flipped = true;                       // this frame is the upside-down retry
         return prepCall({ op: 'rot', angle: angle });
       })
       .then(function (r) {
         if (!r) return null;
         var c = toCanvas(r);
         tm.prep = performance.now() - tm.p0; tm.o0 = performance.now();
-        if (UsageLog.cropsOn()) ocrCanvas2 = c;
         c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 };   // read by the UI test's OCR stand-in
-        return recognize(c);
+        return recognize(c).then(function (res) { res.canvas = c; return res; });
       })
       .then(function (res) {
         if (!res) return;
         tm.ocr = performance.now() - tm.o0;
         noteFrameTime(performance.now() - t0);
-        var cands = Core.extractCandidates(res.lines, index);
-        var eh = eanFromText(res.text);                      // printed EAN digits -> barcode-table lookup (code + size)
-        if (eh) cands.unshift(barcodeCand(eh));
-        var codeLike = cands.length > 0 || Core.looksPromising(res.lines);
+        if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
+        readOf(res);
+        var cands = res.cands, codeLike = res.codeLike;
         if (codeLike) lastCodeLikeAt = Date.now();
         var changed = tracker.report(track, angle, cands, res.lines, Date.now());
+        if (!cands.length && track.kind === 'region' && Core.looksUpsideDown(res.text)) {
+          var fa = track.sched.flipNext(angle, Date.now()); if (fa != null) fl.flipNext = fa;   // try it upside down next
+        }
         fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
         fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
         fl.codeLike = codeLike;
-        if (changed) fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); });
-        debug(Math.round(performance.now() - t0) + 'ms region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
+        if (changed) { fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); }); fl.sinceView = sinceView(); }
+        debug(Math.round(performance.now() - t0) + 'ms ' + 'region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
         if (changed) renderResult();
       })
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
+        if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
         UsageLog.frame(fl, ocrCanvas2);
         frameInFlight = false;
         drawOverlay(null);
         updateHint();
-        // idle for a while (nothing code-like in view) -> slow down to save battery
-        var idle = Date.now() - lastCodeLikeAt > 20000;
+        var idle = idleNow();                                    // empty, still picture for a while -> save battery
         if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
       });
+  }
+  // what one text read found: candidate codes (plus a printed EAN looked up in the barcode table) and whether it
+  // looked code-like; rank = how good that is (strong > weak > other code > code-like only > nothing)
+  function readOf(res) {
+    if (res.cands) return res;
+    var cands = Core.extractCandidates(res.lines, index);
+    var eh = eanFromText(res.text);                      // printed EAN digits -> barcode-table lookup (code + size)
+    if (eh) cands.unshift(barcodeCand(eh));
+    res.cands = cands; res.codeLike = cands.length > 0 || Core.looksPromising(res.lines);
+    return res;
+  }
+  // ---------- "a new tag was brought into view" (Core.ViewDetector, adapted to this phone), for the usage log ----------
+  var viewDet = new Core.ViewDetector();
+  // ms from the last big picture change (≈ when the tag was brought in) to now; null before the first frame
+  function sinceView() { return viewDet.lastMoveAt ? Date.now() - viewDet.lastMoveAt : null; }
+  // Battery saver: slow down (text reader every 0.6 s, barcodes every 0.4 s) only when nothing code-like was seen for
+  // 20 s AND for the last 5 s no label was found and the picture wasn't moving. Before, the first condition alone
+  // was used; code-like text is in ~1% of frames, so the app idled most of the time, also while a new tag came in.
+  var lastLiveAt = 0, lastLabelAt = 0;
+  function bcFast() { return Date.now() - lastLabelAt < 1000; }
+  function idleNow() { var now = Date.now(); return now - lastCodeLikeAt > 20000 && now - lastLiveAt > 5000; }
+  // ---------- "too close" hint ----------
+  // Phone cameras can't focus closer than ~7-10 cm, and many phones switch to a worse lens when something gets very
+  // close. Two cases, each needing 2 frames in a row while the picture is fairly steady (blur while moving is motion
+  // blur, not closeness): (a) the label being read covers a large area of the picture and is much blurrier than this
+  // phone's best of the last 5 s; (b) a label was big within the last 3 s and now the picture is so blurry that no
+  // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. "Big" is by area AND
+  // tag-like proportions (width/height between 1:3 and 3:1): a single line of text is often found as a wide, thin
+  // label, and hangers / plastic edges as tall, thin ones (two false alarms in a real session came from 15x72% and
+  // 27x81% "labels").
+  var sharpRef = [], tooCloseRun = 0, tooCloseUntil = 0, lastBigAt = 0;
+  function noteCloseness(track, sharp, skipped, fl, steady) {
+    var now = Date.now(), b = track.box;
+    sharpRef = sharpRef.filter(function (r) { return now - r.t < 5000; });
+    if (sharp != null) sharpRef.push({ t: now, s: sharp });
+    var best = Math.max.apply(null, sharpRef.map(function (r) { return r.s; }).concat([0]));
+    var region = track.kind === 'region';
+    if (region) fl.labelSize = [Math.round(b.w * 100), Math.round(b.h * 100)];   // % of the visible picture
+    var area = b.w * b.h, tagShape = b.w <= 3 * b.h && b.h <= 3 * b.w;
+    if (region && tagShape && area >= 0.18) lastBigAt = now;
+    var bigBlurry = steady && region && tagShape && area >= 0.3 && (skipped || sharp < 0.35 * best);
+    var lostInBlur = steady && !region && now - lastBigAt < 3000 && (skipped || sharp < 0.15 * best);
+    tooCloseRun = bigBlurry || lostInBlur ? tooCloseRun + 1 : 0;
+    if (tooCloseRun >= 2) { tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
   }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
 
@@ -1795,12 +1949,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         lastCodeLikeAt = Date.now();
         tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
         var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
-        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed });
+        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
+          sinceView: changed ? sinceView() : undefined });
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();
       }
       lastBcEan = b ? b.ean : null;
-      setTimeout(barcodeTick, Date.now() - lastCodeLikeAt > 20000 ? 400 : 150);   // ~6/s is plenty for a barcode; leaves the CPU to the OCR loop. idle: slower
+      // a label in view (last 1 s): every 75 ms (a decode takes ~0.11 s, so this is about back to back); otherwise every
+      // 150 ms; idle: every 400 ms. Frames log bcFast so its effect on text-read times can be checked.
+      setTimeout(barcodeTick, idleNow() ? 400 : bcFast() ? 75 : 150);
     });
   }
 
@@ -1810,12 +1967,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // "Unlimited log" is on: then nothing is trimmed until the user turns it off again or clears the log.
   // A "scan" = from the first frame with code-like text until a code is shown (or 12 s without one).
   var UsageLog = (function () {
-    var MAX_ENTRIES = 5000, MAX_CROPS = 150, dbp = null, writes = 0, scan = null;
+    var MAX_ENTRIES = 5000, MAX_CROPS = 150, dbp = null, writes = 0, scan = null, lastResultAt = 0;
     function db() {
       if (dbp) return dbp;
       dbp = new Promise(function (res, rej) {
         if (!window.indexedDB) return rej(new Error('no IndexedDB'));
-        var rq = indexedDB.open('sheba-log', 1);
+        var rq = indexedDB.open(NS + '-log', 1);
         rq.onupgradeneeded = function () { var d = rq.result; d.createObjectStore('entries', { keyPath: 'id', autoIncrement: true }); d.createObjectStore('crops', { keyPath: 'id', autoIncrement: true }); };
         rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { rej(rq.error); };
       });
@@ -1847,30 +2004,49 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       });
     }
     function unlimitedOn() { return localStorage.getItem(LS.logUnlimited) === '1'; }
-    function endScan(resultCode) {
+    // every code this frame read is already on the card (not faded), or it read nothing usable within 3 s of a result
+    function alreadyShown(f) {
+      var fresh = (f.shown || []).filter(function (x) { return !/\(stale\)$/.test(x); }).map(function (x) { return x.replace(/\?$/, ''); });
+      var codes = (f.cands || []).map(function (c) { return String(c).split(':')[0]; });
+      if (codes.length) return codes.every(function (c) { return fresh.indexOf(c) >= 0; });
+      return f.t - lastResultAt < 3000;
+    }
+    // won: what produced the result - 'barcode' or 'text'
+    function endScan(resultCode, won, since) {
       if (!scan) return;
       var s2 = scan; scan = null;
       put('entries', { type: 'scan', t: s2.start, msToResult: resultCode ? Date.now() - s2.start : null, result: resultCode || null,
-        frames: s2.frames, wasted: s2.wasted });
+        frames: s2.frames, wasted: s2.wasted, won: resultCode ? (won || null) : null,
+        sinceView: resultCode && since != null ? since : null });
     }
     return {
       cropsOn: function () { return localStorage.getItem(LS.logCrops) === '1'; },
       unlimitedOn: unlimitedOn, MAX_ENTRIES: MAX_ENTRIES, MAX_CROPS: MAX_CROPS,
       trim: trim,
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
+      camera: function (info) { info.type = 'camera'; info.t = Date.now(); put('entries', info); },
       upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
-      barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) endScan('barcode ' + (info.code || info.ean)); put('entries', info); },
+      barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) {
+          lastResultAt = info.t;
+          // a barcode that is shown before any code-like text was read still counts as a scan (won by the barcode)
+          if (scan) endScan('barcode ' + (info.code || info.ean), 'barcode', info.sinceView);
+          else put('entries', { type: 'scan', t: info.sinceView != null ? info.t - info.sinceView : info.t, msToResult: info.sinceView != null ? info.sinceView : null,
+            result: 'barcode ' + (info.code || info.ean), frames: 0, wasted: {}, won: 'barcode', sinceView: info.sinceView != null ? info.sinceView : null });
+        } put('entries', info); },
       frame: function (f, canvas) {
         f.type = 'frame';
         // scan bookkeeping: why a frame did not lead to a result
-        if (!scan && f.codeLike) scan = { start: f.t, frames: 0, wasted: {} };
+        // A code-like frame of the item that is already on the card (e.g. its text read right after its barcode)
+        // is not a new scan: counting it made every such case look like a failed scan.
+        if (!scan && f.codeLike && (f.newResult || !alreadyShown(f))) scan = { start: f.t, frames: 0, wasted: {} };
         if (scan) {
           scan.frames++;
           var why = f.newResult ? null : f.blurSkipped ? 'blur' : f.error ? 'error' : !f.text ? 'noText' : !f.codeLike ? 'noCodeLikeText' : !f.cands.length ? 'codeLikeButNoCandidate' : 'candidateNotShown';
           if (why) scan.wasted[why] = (scan.wasted[why] || 0) + 1;
-          if (f.newResult && f.newResult.length) endScan(f.newResult.join(','));
+          if (f.newResult && f.newResult.length) endScan(f.newResult.join(','), 'text', f.sinceView);
           else if (Date.now() - scan.start > 12000) endScan(null);
         }
+        if (f.newResult && f.newResult.length) lastResultAt = f.t;
         if (canvas) {
           try {
             var sc = Math.min(1, 320 / Math.max(canvas.width, canvas.height)), c2 = document.createElement('canvas');
@@ -1889,7 +2065,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       },
       exportJSON: function () {
         return Promise.all([all('entries'), all('crops')]).then(function (r) {
-          return JSON.stringify({ app: 'Sheba Scanner', version: VERSION, exportedAt: new Date().toISOString(), entries: r[0], crops: r[1] });
+          return JSON.stringify({ app: 'Sheba Scanner', version: VERSION_LABEL, exportedAt: new Date().toISOString(), entries: r[0], crops: r[1] });
         });
       },
       clear: function () {
@@ -1904,7 +2080,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function shareLog() {
     UsageLog.exportJSON().then(function (json) {
       // .txt / text/plain: Chrome's share sheet refuses .json files (the content is still JSON)
-      var name = 'sheba-log-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
+      var name = NS + '-log-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
       var file = null; try { file = new File([json], name, { type: 'text/plain' }); } catch (e) { /* old browser */ }
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name }).catch(function () {});
       var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'text/plain' })); a.download = name;
@@ -2165,7 +2341,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (navigator.onLine) refreshData().catch(function () {}); else showDataBanner();
     startAfterSetup();
   }
-  window.ShebaApp = { version: VERSION, state: function () { return { dataState: dataState, codes: index && index.codeCount, results: tracker.visible(Date.now()).map(function (r) { return { code: r.code, found: r.found, stale: r.stale, track: r.trackId, ean: r.ean, size: r.size }; }), tracks: tracker.tracks.length,
+  window.ShebaApp = { version: VERSION_LABEL, state: function () { return { dataState: dataState, codes: index && index.codeCount, results: tracker.visible(Date.now()).map(function (r) { return { code: r.code, found: r.found, stale: r.stale, track: r.trackId, ean: r.ean, size: r.size }; }), tracks: tracker.tracks.length,
       barcodes: barcodes && barcodes.size, barcodeDecoder: bdKind, ocrState: ocrState, scanning: scanning, camError: camErrorKind, camErrorName: lastCamError }; } };
   boot();
 })();

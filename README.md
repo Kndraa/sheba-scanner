@@ -56,18 +56,9 @@ Only send it to the team, because the link lets someone view the sheet.
 - ⚙ Settings has, from top to bottom, the language, result card size (75–150%), the coworker link, theme, data source (with refresh), and an **Advanced** section (closed by default, tap to open) with the Debugging options and the **usage log**. The usage log is a record of how scanning went: speed, what was read, and what was shown. It stays on the phone and is never sent anywhere by itself. **Share log** makes a file you can send (`.txt`, with JSON inside). **Clear log** deletes it (after asking first). **Delete saved data** (also asks first) removes the downloaded sheet data and the sheet link, and the app goes back to setup. "Save small images" is off by default. The log keeps about the last 5,000 frames and 150 images. **Unlimited log** (off by default) keeps everything instead. It asks before it turns on, because it can take up a lot of storage on the phone: roughly 1 MB per hour of scanning, and roughly 30 MB per hour with "Save small images" on. Turning it off again deletes everything except the newest 5,000 entries and 150 images, and it asks first if that would delete anything. The data chip at the top shows when the data was last updated. Tap it to update the data now (settings are under ⚙). While the app is open it also updates by itself every 5 minutes, without clearing the result on screen. The barcodes tab (~1.5 MB) is downloaded again automatically at most once an hour.
 - The torch button appears if the phone supports it.
 
-## Beta
+## How scanning works (1.3.9)
 
-A test version lives at the same address plus `/beta/` (for example `https://<your-user>.github.io/<repo>/beta/`).
-New changes go there first; the normal app only changes when the beta is promoted.
-
-- The beta keeps **everything separate**: its own settings, its own copy of the sheet data, its own usage log and its own offline copy. Trying it never changes the normal app. The first time you open it, paste the sheet link again (or open a coworker link made from the beta).
-- Beta builds add a fourth number to the version of the release they lead to (1.3.9 → 1.3.9.1 → 1.3.9.2 …); the normal app's version only changes when the beta is promoted. It shows "Version x.y.z.n-beta" at the bottom of settings, and its usage log records the same version, so beta and normal logs can't be mixed up.
-- It can be added to the home screen as a separate app called **Sheba Beta**.
-- A coworker link made in the beta opens the beta.
-- **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
-
-What is in the beta now (1.3.9.9-beta), compared to the normal app:
+Measured on real sessions with the usage log; the numbers below come from those logs.
 
 - **No more flashing "new" for the same tag:** one tag is often found as two labels (its text block and its barcode block). Reading the code from both used to re-show it as new many times a second; now it stays one result.
 - **"Too close" hint:** phone cameras can't focus closer than about 7–10 cm (and many switch to a worse lens up close). When a big, tag-shaped label (not a long thin strip like a hanger or a single text line) turns very blurry while the phone is held steady, or disappears into blur right after being big, the app shows "Too close — move the phone back a little (about 15 cm)". The "small label" hint now also says about 15 cm. The app never zooms the camera itself.
@@ -83,7 +74,20 @@ What is in the beta now (1.3.9.9-beta), compared to the normal app:
   - a `camera` entry per session (which camera the browser picked, its zoom range, focus modes and closest focus distance, and the phone's list of cameras by name; never device ids), and per frame the size of the label being read (`labelSize`, % of the picture);
   - an item that is already on the card no longer counts as a failed scan.
 
-Removed from earlier betas: "read two angles at once" (made each text read 5–30 times slower on a real phone), "barcode first" (paused the text reader 21 times across two sessions without a single barcode win during a pause) and "use one fixed back camera" (the test phone shows the browser only one back camera, so it couldn't help).
+Tried in betas and removed: "read two angles at once" (made each text read 5–30 times slower on a real phone), "barcode first" (paused the text reader 21 times across two sessions without a single barcode win during a pause) and "use one fixed back camera" (the test phone shows the browser only one back camera, so it couldn't help).
+
+## Beta
+
+A test version lives at the same address plus `/beta/` (for example `https://<your-user>.github.io/<repo>/beta/`).
+New changes go there first; the normal app only changes when the beta is promoted.
+
+- The beta keeps **everything separate**: its own settings, its own copy of the sheet data, its own usage log and its own offline copy. Trying it never changes the normal app. The first time you open it, paste the sheet link again (or open a coworker link made from the beta).
+- Beta builds add a fourth number to the version of the release they lead to (1.3.9 → 1.3.9.1 → 1.3.9.2 …); the normal app's version only changes when the beta is promoted. It shows "Version x.y.z.n-beta" at the bottom of settings, and its usage log records the same version, so beta and normal logs can't be mixed up.
+- It can be added to the home screen as a separate app called **Sheba Beta**.
+- A coworker link made in the beta opens the beta.
+- **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself), then set `VERSION` in `index.html` to the release number (drop the fourth number, e.g. 1.3.9.9 → 1.3.9). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
+
+What is in the beta now: nothing beyond the normal app yet (1.3.9 was promoted from 1.3.9.9-beta on 2026-12-20). The next beta builds are 1.3.10.x.
 
 ## Files
 

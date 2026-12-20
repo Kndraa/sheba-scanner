@@ -33,8 +33,8 @@ eq(top('JZ78O8'), 'JZ7808:strong');          // O read as 0
 eq(top('JZ 7808'), 'JZ7808:weak');           // joined
 eq(top('ZZ9999'), 'ZZ9999:unknown');
 eq(Core.similarCodes(idx, 'JZ7809'), ['JZ7808']);
-// one extra character on a sheet code ("KNG6105" for KN6105 in the logs): the beta shows it; one wrong letter stays "similar"
-if (file.startsWith('beta/')) {
+// one extra character on a sheet code ("KNG6105" for KN6105 in the logs) is shown; one wrong letter stays "similar"
+{
   eq(['JZG7808', 'JZ7S808', 'KKE3581'].map(top), ['JZ7808:weak', 'JZ7808:weak', 'KK3581:weak']);
   eq(['JX7808', 'JQ7808'].map(top), ['JZ7808:fuzzy', 'JZ7808:fuzzy']);   // one wrong letter: still only "similar", never shown
 }
@@ -77,8 +77,8 @@ for (const mode of ['adaptive', 'masked']) {
   for (const a of [0, 90, 30]) { const r = Core.prepareRotation(pre, a); assert.strictEqual(r.data.length, r.width * r.height); }
 }
 // one tag found as two labels (e.g. its text block and its barcode block): reading the same code from both must
-// keep ONE result and not show it as new again and again. Fixed in the beta first; drop the "if" when promoted.
-if (file.startsWith('beta/')) {
+// keep ONE result and not show it as new again and again.
+{
   const t2 = new Core.RegionTracker(), regs = t2.update([{ x: 0.1, y: 0.1, w: 0.3, h: 0.15, score: 10 }, { x: 0.1, y: 0.3, w: 0.3, h: 0.15, score: 9 }]);
   assert.ok(t2.report(regs[0], 0, c('JZ7808'), null, 1000), 'first read is new');
   eq([1100, 1200, 1300, 1400].map((t, i) => t2.report(regs[i % 2 ? 0 : 1], 0, c('JZ7808'), null, t)), [false, false, false, false]);
@@ -115,7 +115,7 @@ if (Core.looksUpsideDown) {   // real upside-down reads from the logs vs fabric 
 }
 // live angles: without an estimate the quarter turns; with one, the estimate, its upside-down twin, then the rest
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
-if (file.startsWith('beta/')) {
+{
   const row = (vertical) => Array.from({ length: 8 }, (_, i) => vertical ? { cx: 50, cy: 20 + i * 14, w: 12, h: 10 } : { cx: 20 + i * 14, cy: 50, w: 10, h: 12 });
   const ph = Core.rotationPlan(row(false), true), pv = Core.rotationPlan(row(true), true);
   const fam = a => { a = ((a % 180) + 180) % 180; return a < 45 || a > 135 ? 'flat' : 'side'; };
