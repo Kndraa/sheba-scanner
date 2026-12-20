@@ -87,7 +87,9 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself), then set `VERSION` in `index.html` to the release number (drop the fourth number, e.g. 1.3.9.9 → 1.3.9). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now: nothing beyond the normal app yet (1.3.9 was promoted from 1.3.9.9-beta on 2026-12-20). The next beta builds are 1.3.10.x.
+What is in the beta now (1.3.10.1-beta), compared to the normal app (1.3.9):
+
+- **Text reader self-repair:** in one real session the text reader suddenly became ~10 times slower (about 2 s per read instead of 0.2 s) and stayed that way, while barcodes kept working; reopening the app didn't help, because it keeps the same text reader. The beta watches read times: when the typical read of the last 20 s (at least 6 reads over 10 s or more) is slower than 1.2 s, it restarts the text reader once and measures the next 8 reads. If that helped it may do it again after 3 minutes; if not (the phone itself is slow) it waits 10 minutes. The usage log records `ocrRestart` (speed before, the barcode decode speed at that moment, battery level and charging), `ocrRestarted` and `ocrRestartResult` (speed after, helped or not), plus a `battery` entry each time the camera starts, to tell a stuck reader from a phone in battery saver or too hot.
 
 ## Files
 
