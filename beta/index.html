@@ -1259,7 +1259,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.10.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.10.3';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1651,7 +1651,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // fps (screen updates over 0.5 s; last, because asking for them could itself use up idle time). A probe also runs
   // at once when reads turn slow. Nothing here changes scanning.
   var PageWatch = (function () {
-    var work = {}, long = { n: 0, ms: 0, worst: null }, since = performance.now(), running = false, reads = 0, bcs = 0, pressure = null, vq = null;
+    var work = {}, long = { n: 0, ms: 0, worst: null }, since = performance.now(), running = false, reads = 0, bcs = {}, back = {}, pressure = null, vq = null;
     var small = document.createElement('canvas'); small.width = small.height = 32; small.getContext('2d').fillRect(4, 4, 9, 9);
     function observe(type, fn) { try { new PerformanceObserver(function (l) { l.getEntries().forEach(fn); }).observe({ type: type }); return true; } catch (e) { return false; } }
     function note(ms, by) { long.n++; long.ms += ms; if (!long.worst || ms > long.worst.ms) long.worst = { ms: Math.round(ms), by: by }; }
@@ -1666,12 +1666,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     function timed(fn) { var t = performance.now(); return fn().then(function () { return Math.round(performance.now() - t); }); }
     function probe(why) {
       if (running) return; running = true;
-      var o = { type: 'page', why: why, spanMs: Math.round(performance.now() - since), openMin: Math.round(performance.now() / 60000), reads: reads, barcodeTries: bcs, barcodeMs: recentBarcodeMs(), work: {}, long: { n: long.n, ms: Math.round(long.ms), worst: long.worst } };
+      var o = { type: 'page', why: why, spanMs: Math.round(performance.now() - since), openMin: Math.round(performance.now() / 60000), reads: reads, barcodeTries: bcs, background: back, barcodeMs: recentBarcodeMs(), work: {}, long: { n: long.n, ms: Math.round(long.ms), worst: long.worst } };
       Object.keys(work).forEach(function (k) { o.work[k] = [work[k].n, Math.round(work[k].ms)]; });
       if (pressure) o.cpuPressure = pressure;
       try { if (performance.memory) o.heapMB = Math.round(performance.memory.usedJSHeapSize / 1048576); } catch (e) { /* not supported */ }
       try { var q = $('video').getVideoPlaybackQuality(); if (vq && q.totalVideoFrames >= vq.total) { o.videoFrames = q.totalVideoFrames - vq.total; o.videoDropped = q.droppedVideoFrames - vq.dropped; } vq = { total: q.totalVideoFrames, dropped: q.droppedVideoFrames }; } catch (e) { /* not supported */ }
-      work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = 0;
+      work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = {}; back = {};
       timed(function () { return wait(0); }).then(function (ms) {
         o.timerLagMs = ms;
         if (!window.requestIdleCallback) return;
@@ -1681,10 +1681,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return new Promise(function (r) { var n = 0, t = performance.now(); setTimeout(r, 1500); (function f() { n++; var d = performance.now() - t; if (d < 500) requestAnimationFrame(f); else { o.fps = Math.round((n - 1) * 1000 / d); r(); } })(); });
       }).then(batteryNow).then(function (b) { if (b) o.battery = b.level; if (!document.hidden) UsageLog.event(o); running = false; }, function () { running = false; });
     }
-    setInterval(function () { if (scanning && !document.hidden && !overlayOpen()) probe('30s'); else { work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = 0; vq = null; } }, 30000);
+    setInterval(function () { if (scanning && !document.hidden && !overlayOpen()) probe('30s'); else { work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = {}; back = {}; vq = null; } }, 30000);
     return {
       work: function (name, t0) { var w = work[name] || (work[name] = { n: 0, ms: 0 }); w.n++; w.ms += performance.now() - t0; },
-      read: function () { reads++; }, barcode: function () { bcs++; }, probe: probe
+      read: function () { reads++; }, probe: probe,
+      barcode: function (way, hit) { var b = bcs[way] || (bcs[way] = [0, 0]); b[0]++; if (hit) b[1]++; },                       // [tries, tries that saw a barcode]
+      background: function (what, ms) { var b = back[what] || (back[what] = [0, 0]); b[0]++; b[1] = Math.round(b[1] + (ms || 0)); }   // [copies, ms] in workers
     };
   })();
   // one OCR job at a time (live frames and uploads share the worker)
@@ -1702,14 +1704,24 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
-    var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
+    // grab ops: the camera picture arrives as a VideoFrame and is copied to memory HERE (that copy takes ~65 ms on a
+    // phone and used to block the page 2-3 times per read). full = the visible picture, kept for the crop that follows.
+    var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null,full=null,fullC,small,smallC,cut,cutC;' +
+      'function cv(w,h){var c=new OffscreenCanvas(w,h);return c;}' +
+      'function take(m){var t=performance.now(),V=m.V,W=Math.round(V.w),H=Math.round(V.h);try{if(!full){full=cv(W,H);fullC=full.getContext("2d",{willReadFrequently:true});small=cv(1,1);smallC=small.getContext("2d",{willReadFrequently:true});cut=cv(1,1);cutC=cut.getContext("2d",{willReadFrequently:true});}' +
+      'if(full.width!==W||full.height!==H){full.width=W;full.height=H;}fullC.drawImage(m.frame,V.x,V.y,V.w,V.h,0,0,W,H);}finally{m.frame.close();}' +
+      'small.width=m.dw;small.height=m.dh;smallC.drawImage(full,0,0,m.dw,m.dh);var d=smallC.getImageData(0,0,m.dw,m.dh);return {img:{data:d.data,width:m.dw,height:m.dh},ms:performance.now()-t};}' +
+      'onmessage=function(ev){var m=ev.data,r;try{var g=null;' +
+      'if(m.op==="probe"){g=take(m);r={thumb:Core.thumb(g.img),ms:g.ms};postMessage({id:m.id,r:r});return;}' +
+      'if(m.op==="grabDetect"){g=take(m);m.op="detect";m.img=g.img;}' +
+      'if(m.op==="grabPre"){var t1=performance.now();cut.width=m.ow;cut.height=m.oh;cutC.imageSmoothingQuality="high";cutC.drawImage(full,m.x,m.y,m.w,m.h,0,0,m.ow,m.oh);var cd=cutC.getImageData(0,0,m.ow,m.oh);m.op="pre";m.img={data:cd.data,width:m.ow,height:m.oh};g={ms:performance.now()-t1};}' +
       'if(m.op==="detect"){var th=Core.thumb(m.img),df=Core.thumbDiff(th,prevThumb);if(df<=4){r={same:true,diff:df};}else{prevThumb=th;r={regions:Core.detectRegions(m.img),diff:df};}}' +
       'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
       'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
       'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
       'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
       'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
-      'postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
+      'if(g)r.grabMs=g.ms;postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
     var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     var w = new Worker(url);
     w.onmessage = function (ev) { var cb = prepWaiting[ev.data.id]; delete prepWaiting[ev.data.id]; if (cb) cb(ev.data); };
@@ -1719,11 +1731,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     };
     return w;
   }
-  function prepCall(msg, transfer) {
+  function prepCall(msg, transfer, limitMs) {
     return new Promise(function (res, rej) {
       if (!prep) prep = makePrepWorker();
-      var id = ++prepSeq; msg.id = id;
-      prepWaiting[id] = function (d) { if (d.err) rej(new Error(d.err)); else res(d.r); };
+      var id = ++prepSeq, w = prep; msg.id = id;
+      var timer = limitMs && setTimeout(function () { if (prepWaiting[id] && prep === w) w.onerror(); }, limitMs);   // stuck: same as crashed
+      prepWaiting[id] = function (d) { clearTimeout(timer); if (d.err) rej(new Error(d.err)); else res(d.r); };
       prep.postMessage(msg, transfer || []);
     });
   }
@@ -1734,6 +1747,94 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     ocrCanvas.__pgm = Core.toPGM(r.rgba, r.width, r.height);
     return ocrCanvas;
   }
+
+  // ---------- copying the camera picture in the background ----------
+  // Copying a camera picture to memory took ~65 ms of page time whatever the size, 10 times a second: the page was busy
+  // two thirds of the time (Dec 22 page log). Now the page only takes a VideoFrame (a reference, no copy) and a worker
+  // does the copying: one copy per read for the image worker (label search + crop share it), and a worker of its own for
+  // barcodes. Safety: after every camera start the old way is used until a background picture was compared with the
+  // page's own copy of the same moment (same size, same way up), and again when the phone is turned. Any error or no
+  // answer in 4 s goes back to the old way; after 3 of them (barcodes: 2) for good, until the app is reloaded. Every 10th barcode try stays on the old way, as a safety net and to compare.
+  var BgGrab = (function () {
+    var state = 'test', why = '', testing = false, nextTest = 0, tests = 0, bw = null, bwState = 'none', seq = 0, waiting = {}, tries = 0, fails = 0, bwFails = 0, proven = '';
+    function can() { return !!(window.VideoFrame && window.OffscreenCanvas && window.Worker); }
+    function log(o) { o.type = 'grab'; UsageLog.event(o); }
+    function off(reason) { if (state === 'off') return; state = 'off'; why = String(reason).slice(0, 120); log({ state: 'off', why: why, tests: tests }); }
+    function failed(reason) {
+      if (state === 'off') return;
+      if (++fails >= 3) { off(reason); return; }
+      log({ state: 'retry', why: String(reason).slice(0, 120) }); state = 'test'; nextTest = Date.now() + 1000;
+    }
+    function shape(video) { return video.videoWidth + 'x' + video.videoHeight + '@' + (window.screen && screen.orientation ? screen.orientation.angle : ''); }
+    function frame(video) {                                // null = not possible right now
+      try {
+        var f = new VideoFrame(video);
+        if (f.displayWidth !== video.videoWidth || f.displayHeight !== video.videoHeight) { var d = f.displayWidth + 'x' + f.displayHeight; f.close(); failed('size ' + d + ' instead of ' + video.videoWidth + 'x' + video.videoHeight); return null; }
+        return f;
+      } catch (e) { failed('no frame: ' + (e && e.message || e)); return null; }
+    }
+    // img: the page's own small copy, taken in the same task as the frame, so both show the same moment
+    function test(video, V, dw, dh, img) {
+      if (state !== 'test' || testing || Date.now() < nextTest) return;
+      if (!can()) { off('not supported'); return; }
+      var f = frame(video); if (!f) return;
+      var mine = Core.thumb(img), turned = Uint8Array.from(mine).reverse(), contrast = Core.thumbDiff(mine, turned);
+      var now = shape(video); testing = true; tests++;
+      prepCall({ op: 'probe', frame: f, V: { x: V.x, y: V.y, w: V.w, h: V.h }, dw: dw, dh: dh }, [f], 4000).then(function (r) {
+        testing = false; if (state !== 'test') return;
+        var diff = Core.thumbDiff(mine, r.thumb);
+        // clear match: small difference, and clearly smaller than against the picture upside down (needs some contrast)
+        if (diff <= 8 && contrast >= 3 * Math.max(diff, 2)) { state = 'on'; proven = now; log({ state: 'on', diff: Math.round(diff * 10) / 10, contrast: Math.round(contrast), copyMs: Math.round(r.ms), tests: tests }); }
+        else if (diff > 25 && tests >= 5) off('picture differs (' + Math.round(diff) + ')');
+        else {                                             // plain or moving picture: try again
+          nextTest = Date.now() + 500;
+          if (tests === 20) log({ state: 'unproven', diff: Math.round(diff * 10) / 10, contrast: Math.round(contrast), tests: tests });
+        }
+      }, function (e) { testing = false; failed(e && e.message || e); });
+    }
+    // barcodes: the phone's own detector inside a worker
+    function startBarcodes() {
+      bwState = 'starting';
+      var src = 'var c=new OffscreenCanvas(1,1),x=c.getContext("2d",{willReadFrequently:true}),d=null;onmessage=function(ev){var m=ev.data;' +
+        'if(m.formats){Promise.resolve().then(function(){return BarcodeDetector.getSupportedFormats();}).then(function(f){if(f.indexOf("ean_13")<0)throw new Error("no ean_13");d=new BarcodeDetector({formats:m.formats.filter(function(k){return f.indexOf(k)>=0;})});postMessage({ready:true});}).catch(function(e){postMessage({ready:false,err:String(e&&e.message||e)});});return;}' +
+        'var t=performance.now(),g;try{c.width=m.w;c.height=m.h;x.drawImage(m.frame,m.V.x,m.V.y,m.V.w,m.V.h,0,0,m.w,m.h);m.frame.close();g=performance.now()-t;}catch(e){try{m.frame.close();}catch(e2){}postMessage({id:m.id,err:String(e&&e.message||e)});return;}' +
+        'd.detect(c).then(function(l){postMessage({id:m.id,grabMs:g,list:l.map(function(b){var q=b.boundingBox;return {rawValue:b.rawValue,boundingBox:{x:q.x,y:q.y,width:q.width,height:q.height}};})});},function(e){postMessage({id:m.id,err:String(e&&e.message||e)});});};';
+      try {
+        bw = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        bw.onmessage = function (ev) {
+          var m = ev.data; if ('ready' in m) { bwState = m.ready ? 'on' : 'off'; log({ barcodes: bwState, why: m.err }); if (!m.ready) { bw.terminate(); bw = null; } return; }
+          var w = waiting[m.id]; delete waiting[m.id]; if (w) w(m);
+        };
+        bw.onerror = function (e) { stopBarcodes('worker error: ' + (e.message || '')); };
+        bw.postMessage({ formats: BD_FORMATS });
+      } catch (e) { stopBarcodes(e && e.message || e); }
+    }
+    function stopBarcodes(reason) {
+      if (bwState === 'off') return;                        // one more chance: a page left in the background can miss an answer
+      bwState = ++bwFails >= 2 ? 'off' : 'none'; log({ barcodes: bwState === 'off' ? 'off' : 'retry', why: String(reason).slice(0, 120) });
+      if (bw) { bw.terminate(); bw = null; }
+      var w = waiting; waiting = {}; Object.keys(w).forEach(function (id) { w[id]({ err: 'stopped' }); });
+    }
+    function ready(video) { if (state === 'on' && proven !== shape(video)) { state = 'test'; tests = 0; nextTest = 0; } return state === 'on'; }
+    return {
+      cameraStarted: function () { if (state === 'on') state = 'test'; tests = 0; nextTest = 0; fails = 0; bwFails = 0; },
+      test: test, failed: failed,
+      frame: function (video) { return ready(video) ? frame(video) : null; },
+      // a frame for the barcode worker, or null = read this one the old way
+      barcodeFrame: function (video) {
+        if (bdKind !== 'native' || !ready(video)) return null;
+        if (bwState === 'none') startBarcodes();
+        return bwState === 'on' && ++tries % 10 ? frame(video) : null;
+      },
+      detect: function (f, V, w, h) {
+        return new Promise(function (res, rej) {
+          var id = ++seq, timer = setTimeout(function () { stopBarcodes('no answer in 4 s'); }, 4000);
+          waiting[id] = function (m) { clearTimeout(timer); if (m.err) { if (m.err !== 'stopped') stopBarcodes(m.err); rej(new Error(m.err)); } else res(m); };
+          bw.postMessage({ id: id, frame: f, V: { x: V.x, y: V.y, w: V.w, h: V.h }, w: w, h: h }, [f]);
+        });
+      }
+    };
+  })();
 
   // ---------- camera + live loop ----------
   var lastCamError = null, stream = null, track = null, camErrorKind = null, scanning = false, loopTimer = null;
@@ -1774,7 +1875,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
         screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
-      logCamera(track);
+      logCamera(track); BgGrab.cameraStarted();
       batteryNow().then(function (bat) { if (bat) UsageLog.event({ type: 'battery', level: bat.level, charging: bat.charging }); });
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
@@ -1848,15 +1949,23 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     tracker.setAspect(V.w / V.h);
     var dw = DET_W, dh = Math.round(DET_W * V.h / V.w);
     var w0 = performance.now();
-    det.width = dw; det.height = dh;
-    detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
-    var dimg = detCtx.getImageData(0, 0, dw, dh);
-    PageWatch.work('grabFind', w0);
+    var vf = BgGrab.frame(video), dimg = null;               // background copy when it has proven itself, else copy here
+    if (vf) PageWatch.work('takeFrame', w0);
+    else {
+      det.width = dw; det.height = dh;
+      detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
+      dimg = detCtx.getImageData(0, 0, dw, dh);
+      BgGrab.test(video, V, dw, dh, dimg);
+      PageWatch.work('grabFind', w0);
+    }
     var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
-    prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer])
+    if (vf) fl.bg = true;
+    var bgFailed = function (e) { BgGrab.failed(e && e.message || e); throw e; };
+    (vf ? prepCall({ op: 'grabDetect', frame: vf, V: { x: V.x, y: V.y, w: V.w, h: V.h }, dw: dw, dh: dh }, [vf], 4000).catch(bgFailed)
+      : prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer]))
       .then(function (d) {
-        tm.search = performance.now() - t0;
+        tm.search = performance.now() - t0; if (vf) { tm.grab = d.grabMs; PageWatch.background('read', d.grabMs); }
         tracker.update(d.same ? null : d.regions);
         fl.regions = d.same ? 'same' : d.regions.length;
         fl.diff = d.diff == null ? null : Math.round(d.diff);
@@ -1870,17 +1979,22 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
         var s = Core.cropScale(track.kind === 'center' ? null : b, zw, zh, V.w, outSide), ow = Math.max(16, Math.round(zw * s)), oh = Math.max(16, Math.round(zh * s));
-        var w1 = performance.now();
-        grab.width = ow; grab.height = oh;
-        grabCtx.imageSmoothingQuality = 'high';
-        grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);      // full-resolution crop of that region
-        var img = grabCtx.getImageData(0, 0, ow, oh);
-        PageWatch.work('grabCrop', w1);
+        var w1 = performance.now(), img = null;
+        if (!vf) {
+          grab.width = ow; grab.height = oh;
+          grabCtx.imageSmoothingQuality = 'high';
+          grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);    // full-resolution crop of that region
+          img = grabCtx.getImageData(0, 0, ow, oh);
+          PageWatch.work('grabCrop', w1);
+        }
         fl.region = track.kind === 'center' ? 'center' : track.id; fl.crop = [Math.round(zw), Math.round(zh)]; fl.ocrSize = [ow, oh];
         fl.view = view.mode + view.offset + (view.flat ? 'f' : '') + 'x' + view.zoom;
         tm.p0 = performance.now();
         drawOverlay(track);
-        return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) } }, [img.data.buffer]);
+        var opt = { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) };
+        if (vf) { var sx = Math.round(V.w) / V.w, sy = Math.round(V.h) / V.h;   // same picture the label was found in, still in the worker
+          return prepCall({ op: 'grabPre', x: (x - V.x) * sx, y: (y - V.y) * sy, w: zw * sx, h: zh * sy, ow: ow, oh: oh, opt: opt }, null, 4000).catch(bgFailed); }
+        return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: opt }, [img.data.buffer]);
       })
       .then(function (pre) {
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
@@ -1923,6 +2037,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
+        if (vf) fl.ms.grab = Math.round(tm.grab || 0);           // background copy, part of search
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
         if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
         var w3 = performance.now(); UsageLog.frame(fl, ocrCanvas2); PageWatch.work('log', w3);
@@ -2000,14 +2115,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   // barcodes in a picture -> [{ean, code, size, found, x, y}] (x, y: centre, 0..1), nearest the middle first.
   // code '' = barcode not in the database; found = its item code is in the location table.
+  function barcodeList(list, w, h) {
+    return list.map(function (b) {
+      var ean = Core.barcodeKey(b.rawValue), hit = ean && barcodes.get(ean), bb = b.boundingBox;
+      return ean && { ean: ean, code: hit ? hit.code : '', size: hit ? hit.size : '', found: !!(hit && Core.lookup(index, hit.code)),
+        x: (bb.x + bb.width / 2) / w, y: (bb.y + bb.height / 2) / h };
+    }).filter(Boolean).sort(function (a, b) { return Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5); });
+  }
   function readBarcodes(source, w, h) {
-    return initBarcode().then(function (d) { return d.detect(source); }).then(function (list) {
-      return list.map(function (b) {
-        var ean = Core.barcodeKey(b.rawValue), hit = ean && barcodes.get(ean), bb = b.boundingBox;
-        return ean && { ean: ean, code: hit ? hit.code : '', size: hit ? hit.size : '', found: !!(hit && Core.lookup(index, hit.code)),
-          x: (bb.x + bb.width / 2) / w, y: (bb.y + bb.height / 2) / h };
-      }).filter(Boolean).sort(function (a, b) { return Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5); });
-    }).catch(function () { return []; });
+    return initBarcode().then(function (d) { return d.detect(source); }).then(function (list) { return barcodeList(list, w, h); }).catch(function () { return []; });
   }
   // Many adidas tags print the EAN sideways in a crowded label, which the bar decoder often can't read; the 13
   // printed digits next to it are large and clear, so OCR reads them -> look them up like a scanned barcode.
@@ -2030,17 +2146,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var V = visibleRect();
     if (!V) { setTimeout(barcodeTick, 300); return; }
     var s = Math.min(1, BD_W / Math.max(V.w, V.h)), w = Math.round(V.w * s), h = Math.round(V.h * s), t0 = performance.now();
-    bcCanvas.width = w; bcCanvas.height = h;
-    bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
-    PageWatch.work('grabBarcode', t0); PageWatch.barcode();
-    readBarcodes(bcCanvas, w, h).then(function (bcs) {
+    var vf = BgGrab.barcodeFrame($('video')), way = vf ? 'background' : 'page', found;
+    if (vf) {
+      PageWatch.work('takeFrame', t0);
+      found = BgGrab.detect(vf, V, w, h).then(function (m) { PageWatch.background('barcode', m.grabMs); return barcodeList(m.list, w, h); }).catch(function () { return []; });
+    } else {
+      bcCanvas.width = w; bcCanvas.height = h;
+      bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
+      PageWatch.work('grabBarcode', t0);
+      found = readBarcodes(bcCanvas, w, h);
+    }
+    found.then(function (bcs) {
+      PageWatch.barcode(way, bcs.length > 0);
       bcTimes.push({ t: Date.now(), ms: Math.round(performance.now() - t0) });
       var b = bcs[0];
       if (b) {
         lastCodeLikeAt = Date.now();
         tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
         var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
-        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
+        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, way: way, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
           sinceView: changed ? sinceView() : undefined });
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();
