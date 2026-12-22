@@ -644,32 +644,30 @@ var Core = (function () {
     return out;
   };
 
-  // ---------- text reader self-repair: notice when reads suddenly get very slow ----------
-  // Real log (Dec 20): text reads jumped from ~0.2 s to ~2 s within a minute and never recovered, while barcode
-  // decoding stayed at ~0.1 s; reopening the app didn't help (it keeps the same text reader). This watches live read
-  // times: when the reads of the last 20 s (at least 6, spread over 10 s or more) have a median over SLOW_MS, it asks
-  // for one restart of the text reader, then measures the next 8 reads. If they are fast again it may restart again
-  // after 3 min; if not (the phone itself is slow) it waits 10 min.
-  var SLOW_MS = 1200;
-  function SlowWatch() { this.reads = []; this.next = 0; this.measuring = null; this.before = null; }
-  var median = function (a) { var b = a.slice().sort(function (x, y) { return x - y; }); return b[b.length >> 1]; };
-  // returns null, {restart: true, median, reads} (restart the reader now) or {result: true, before, after, helped}
+  // ---------- handing a picture to the text reader ----------
+  // tesseract.js turns a canvas into a PNG with canvas.toBlob(). Chrome does that encoding only when the page has idle
+  // time and otherwise waits for fixed timeouts, so when the page stops getting idle time every read waits seconds
+  // (Dec 20 and 22 logs: reads went from ~0.2 s to ~2 s, up to 13 s, small and large pictures alike, while the image
+  // workers stayed at normal speed). The picture is plain grey anyway, so it goes over as raw PGM bytes: no PNG, no
+  // waiting. The text output is the same (22 of 22 real tag pictures, identical TSV).
+  function toPGM(rgba, w, h) {
+    var head = 'P5\n' + w + ' ' + h + '\n255\n', n = w * h, o = head.length, out = new Uint8Array(o + n), i, k;
+    for (i = 0; i < o; i++) out[i] = head.charCodeAt(i);
+    for (i = 0, k = 0; i < n; i++, k += 4) out[o + i] = rgba[k];      // r = g = b
+    return out;
+  }
+  // ---------- slow text reads (log only) ----------
+  // {slow: true, median, reads} once when the reads of the last 20 s (6+, over 10+ s) have a median over 1.2 s, then
+  // {slow: false, median, lastedMs} once when the median is back under 0.6 s; otherwise null.
+  function SlowWatch() { this.reads = []; this.since = null; }
   SlowWatch.prototype.push = function (ms, now) {
-    if (this.measuring) {
-      this.measuring.push(ms);
-      if (this.measuring.length < 8) return null;
-      var after = median(this.measuring), helped = after < SLOW_MS / 2;
-      this.measuring = null; this.next = now + (helped ? 180000 : 600000);
-      return { result: true, before: this.before, after: after, helped: helped };
-    }
     this.reads.push({ ms: ms, t: now });
     while (this.reads.length && now - this.reads[0].t > 20000) this.reads.shift();
-    if (now < this.next || this.reads.length < 6 || now - this.reads[0].t < 10000) return null;
-    var m = median(this.reads.map(function (r) { return r.ms; }));
-    if (m <= SLOW_MS) return null;
-    var out = { restart: true, median: m, reads: this.reads.length };
-    this.before = m; this.reads = []; this.measuring = []; this.next = now + 600000;
-    return out;
+    if (this.reads.length < 6) return null;
+    var a = this.reads.map(function (r) { return r.ms; }).sort(function (x, y) { return x - y; }), m = a[a.length >> 1];
+    if (this.since == null && m > 1200 && now - this.reads[0].t >= 10000) { this.since = now; return { slow: true, median: m, reads: a.length }; }
+    if (this.since != null && m < 600) { var from = this.since; this.since = null; return { slow: false, median: m, lastedMs: now - from }; }
+    return null;
   };
 
   // ---------- live reading rule (per tracked label) ----------
@@ -1252,7 +1250,7 @@ var Core = (function () {
     extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch, toPGM: toPGM
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1261,7 +1259,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.10.1';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.3.10.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1635,8 +1633,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     });
     return ocrPromise;
   }
-  // ---------- text reader self-repair (Core.SlowWatch decides; this does it and logs it) ----------
-  var slowWatch = new Core.SlowWatch(), pendingRestart = null, bcTimes = [];
+  var slowWatch = new Core.SlowWatch(), bcTimes = [];
   function batteryNow() {
     try { return navigator.getBattery ? navigator.getBattery().then(function (b) { return { level: Math.round(b.level * 100), charging: b.charging }; }, function () { return null; }) : Promise.resolve(null); }
     catch (e) { return Promise.resolve(null); }
@@ -1646,17 +1643,50 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (!bcTimes.length) return null;
     var a = bcTimes.map(function (x) { return x.ms; }).sort(function (x, y) { return x - y; }); return a[a.length >> 1];
   }
-  // called between frames (nothing in flight): drop the text reader and start a fresh one (language file is cached)
-  function restartOCR(info) {
-    var old = ocr, t0 = Date.now();
-    ocr = null; ocrState = 'idle'; ocrPromise = null;
-    try { if (old) old.terminate(); } catch (e) { /* already gone */ }
-    batteryNow().then(function (bat) {
-      UsageLog.event({ type: 'ocrRestart', medianBefore: info.median, reads: info.reads, barcodeMs: recentBarcodeMs(), battery: bat });
-    });
-    debug('text reader slow (' + info.median + ' ms) - restarting it');
-    initOCR().then(function () { UsageLog.event({ type: 'ocrRestarted', tookMs: Date.now() - t0 }); }, function () {});
-  }
+  // ---------- page watch (log only): why does the page stop getting idle time? ----------
+  // Every 30 s while scanning, one 'page' entry: what the page did since the last one (work: main-thread ms per part of
+  // the app; long: tasks over 50 ms, with the script or layout behind the longest) and a few direct probes, one after
+  // the other: timerLagMs (a 0 ms timer: is the page blocked?), idleMs + idleLeftMs (how long until Chrome gives the
+  // page idle time, and how much; null = none within 3 s), pngMs (a tiny toBlob: the wait text reads used to have),
+  // fps (screen updates over 0.5 s; last, because asking for them could itself use up idle time). A probe also runs
+  // at once when reads turn slow. Nothing here changes scanning.
+  var PageWatch = (function () {
+    var work = {}, long = { n: 0, ms: 0, worst: null }, since = performance.now(), running = false, reads = 0, bcs = 0, pressure = null, vq = null;
+    var small = document.createElement('canvas'); small.width = small.height = 32; small.getContext('2d').fillRect(4, 4, 9, 9);
+    function observe(type, fn) { try { new PerformanceObserver(function (l) { l.getEntries().forEach(fn); }).observe({ type: type }); return true; } catch (e) { return false; } }
+    function note(ms, by) { long.n++; long.ms += ms; if (!long.worst || ms > long.worst.ms) long.worst = { ms: Math.round(ms), by: by }; }
+    var types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
+    if (types.indexOf('long-animation-frame') >= 0) observe('long-animation-frame', function (e) {
+      var top = (e.scripts || []).slice().sort(function (a, b) { return b.duration - a.duration; })[0];
+      note(e.duration, (top ? (top.sourceFunctionName || top.invoker || 'script') + ' ' + Math.round(top.duration) + 'ms' : 'no script') +
+        ', layout+paint ' + (e.renderStart ? Math.round(e.startTime + e.duration - e.renderStart) : 0) + 'ms');
+    }); else if (types.indexOf('longtask') >= 0) observe('longtask', function (e) { note(e.duration, 'task'); });
+    try { if (window.PressureObserver) new PressureObserver(function (r) { pressure = r[r.length - 1].state; }).observe('cpu', { sampleInterval: 10000 }).catch(function () {}); } catch (e) { /* not supported */ }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function timed(fn) { var t = performance.now(); return fn().then(function () { return Math.round(performance.now() - t); }); }
+    function probe(why) {
+      if (running) return; running = true;
+      var o = { type: 'page', why: why, spanMs: Math.round(performance.now() - since), openMin: Math.round(performance.now() / 60000), reads: reads, barcodeTries: bcs, barcodeMs: recentBarcodeMs(), work: {}, long: { n: long.n, ms: Math.round(long.ms), worst: long.worst } };
+      Object.keys(work).forEach(function (k) { o.work[k] = [work[k].n, Math.round(work[k].ms)]; });
+      if (pressure) o.cpuPressure = pressure;
+      try { if (performance.memory) o.heapMB = Math.round(performance.memory.usedJSHeapSize / 1048576); } catch (e) { /* not supported */ }
+      try { var q = $('video').getVideoPlaybackQuality(); if (vq && q.totalVideoFrames >= vq.total) { o.videoFrames = q.totalVideoFrames - vq.total; o.videoDropped = q.droppedVideoFrames - vq.dropped; } vq = { total: q.totalVideoFrames, dropped: q.droppedVideoFrames }; } catch (e) { /* not supported */ }
+      work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = 0;
+      timed(function () { return wait(0); }).then(function (ms) {
+        o.timerLagMs = ms;
+        if (!window.requestIdleCallback) return;
+        return new Promise(function (r) { var t = performance.now(); requestIdleCallback(function (d) { o.idleMs = d.didTimeout ? null : Math.round(performance.now() - t); o.idleLeftMs = Math.round(d.timeRemaining()); r(); }, { timeout: 3000 }); });
+      }).then(function () { return timed(function () { return new Promise(function (r) { small.toBlob(r); }); }); }).then(function (ms) {
+        o.pngMs = ms;
+        return new Promise(function (r) { var n = 0, t = performance.now(); setTimeout(r, 1500); (function f() { n++; var d = performance.now() - t; if (d < 500) requestAnimationFrame(f); else { o.fps = Math.round((n - 1) * 1000 / d); r(); } })(); });
+      }).then(batteryNow).then(function (b) { if (b) o.battery = b.level; if (!document.hidden) UsageLog.event(o); running = false; }, function () { running = false; });
+    }
+    setInterval(function () { if (scanning && !document.hidden && !overlayOpen()) probe('30s'); else { work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = 0; vq = null; } }, 30000);
+    return {
+      work: function (name, t0) { var w = work[name] || (work[name] = { n: 0, ms: 0 }); w.n++; w.ms += performance.now() - t0; },
+      read: function () { reads++; }, barcode: function () { bcs++; }, probe: probe
+    };
+  })();
   // one OCR job at a time (live frames and uploads share the worker)
   var ocrBusy = false;
   function ocrResult(r) {
@@ -1665,8 +1695,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     return { lines: lines && lines.length ? lines : (d.text || ''), text: d.text || '' };
   }
   function recognize(canvas) {
-    ocrBusy = true;
-    return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
+    ocrBusy = true;                                          // canvas.__pgm: see Core.toPGM (never let it encode a PNG)
+    return ocr.recognize(canvas.__pgm || canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
       function (e) { ocrBusy = false; throw e; });
   }
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
@@ -1701,6 +1731,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function toCanvas(r) {
     ocrCanvas.width = r.width; ocrCanvas.height = r.height;
     ocrCanvas.getContext('2d').putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
+    ocrCanvas.__pgm = Core.toPGM(r.rgba, r.width, r.height);
     return ocrCanvas;
   }
 
@@ -1816,9 +1847,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var video = $('video');
     tracker.setAspect(V.w / V.h);
     var dw = DET_W, dh = Math.round(DET_W * V.h / V.w);
+    var w0 = performance.now();
     det.width = dw; det.height = dh;
     detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
     var dimg = detCtx.getImageData(0, 0, dw, dh);
+    PageWatch.work('grabFind', w0);
     var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
     prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer])
@@ -1837,10 +1870,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
         var s = Core.cropScale(track.kind === 'center' ? null : b, zw, zh, V.w, outSide), ow = Math.max(16, Math.round(zw * s)), oh = Math.max(16, Math.round(zh * s));
+        var w1 = performance.now();
         grab.width = ow; grab.height = oh;
         grabCtx.imageSmoothingQuality = 'high';
         grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);      // full-resolution crop of that region
         var img = grabCtx.getImageData(0, 0, ow, oh);
+        PageWatch.work('grabCrop', w1);
         fl.region = track.kind === 'center' ? 'center' : track.id; fl.crop = [Math.round(zw), Math.round(zh)]; fl.ocrSize = [ow, oh];
         fl.view = view.mode + view.offset + (view.flat ? 'f' : '') + 'x' + view.zoom;
         tm.p0 = performance.now();
@@ -1858,7 +1893,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       })
       .then(function (r) {
         if (!r) return null;
-        var c = toCanvas(r);
+        var w2 = performance.now(), c = toCanvas(r); PageWatch.work('handOver', w2);
         tm.prep = performance.now() - tm.p0; tm.o0 = performance.now();
         c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 };   // read by the UI test's OCR stand-in
         return recognize(c).then(function (res) { res.canvas = c; return res; });
@@ -1868,8 +1903,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         tm.ocr = performance.now() - tm.o0;
         noteFrameTime(performance.now() - t0);
         var sw = slowWatch.push(Math.round(tm.ocr), Date.now());
-        if (sw && sw.restart) { pendingRestart = sw; fl.slowReader = sw.median; }
-        if (sw && sw.result) { fl.restartResult = sw; batteryNow().then(function (bat) { UsageLog.event({ type: 'ocrRestartResult', before: sw.before, after: sw.after, helped: sw.helped, barcodeMs: recentBarcodeMs(), battery: bat }); }); }
+        PageWatch.read();
+        if (sw) { UsageLog.event({ type: 'slowReads', slow: sw.slow, median: sw.median, reads: sw.reads, lastedMs: sw.lastedMs, barcodeMs: recentBarcodeMs() }); if (sw.slow) PageWatch.probe('slow reads'); }
         if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
         readOf(res);
         var cands = res.cands, codeLike = res.codeLike;
@@ -1883,18 +1918,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         fl.codeLike = codeLike;
         if (changed) { fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); }); fl.sinceView = sinceView(); }
         debug(Math.round(performance.now() - t0) + 'ms ' + 'region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
-        if (changed) renderResult();
+        if (changed) { var w4 = performance.now(); renderResult(); PageWatch.work('card', w4); }
       })
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
         if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
-        UsageLog.frame(fl, ocrCanvas2);
+        var w3 = performance.now(); UsageLog.frame(fl, ocrCanvas2); PageWatch.work('log', w3);
         frameInFlight = false;
         drawOverlay(null);
         updateHint();
-        if (pendingRestart) { var pr = pendingRestart; pendingRestart = null; restartOCR(pr); return; }   // the new reader kicks the loop when ready
         var idle = idleNow();                                    // empty, still picture for a while -> save battery
         if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
       });
@@ -1998,6 +2032,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var s = Math.min(1, BD_W / Math.max(V.w, V.h)), w = Math.round(V.w * s), h = Math.round(V.h * s), t0 = performance.now();
     bcCanvas.width = w; bcCanvas.height = h;
     bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
+    PageWatch.work('grabBarcode', t0); PageWatch.barcode();
     readBarcodes(bcCanvas, w, h).then(function (bcs) {
       bcTimes.push({ t: Date.now(), ms: Math.round(performance.now() - t0) });
       var b = bcs[0];

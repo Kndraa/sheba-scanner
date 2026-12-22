@@ -113,19 +113,17 @@ if (Core.looksUpsideDown) {   // real upside-down reads from the logs vs fabric 
   eq(['LF FL 3 A F W P YR Y PA FA 45', 'A XW EN PI', 'N WR N 5 TY J', 'KK'].map(Core.looksUpsideDown), [false, false, false, false]);
   eq(['KF6G72 34989 27110', 'KH072 TTSWPNT ALK NOIR', 'LJ TP KQ8469 WLPNTD'].map(Core.looksUpsideDown), [false, false, false]);   // near-miss codes the right way up
 }
-// text reader self-repair: a sudden lasting slowdown asks for one restart, then measures whether it helped
-if (Core.SlowWatch) {
-  const w = new Core.SlowWatch(); let t = 0, r = null;
-  for (let i = 0; i < 20; i++) { t += 400; assert.strictEqual(w.push(200, t), null); }             // normal reads: nothing
-  for (let i = 0; i < 12 && !r; i++) { t += 2000; r = w.push(2100, t); }                            // ~2 s reads for a while
-  assert.ok(r && r.restart && r.median > 1200, 'slow reads ask for a restart');
-  let res = null; for (let i = 0; i < 8; i++) { t += 300; res = w.push(180, t) || res; }
-  eq([res.result, res.helped], [true, true]);                                                        // fast again: it helped
-  for (let i = 0; i < 12; i++) { t += 2000; assert.strictEqual(w.push(2100, t), null); }            // within 3 min: no new restart
-  const w2 = new Core.SlowWatch(); let t2 = 0, r2 = null;
-  for (let i = 0; i < 12 && !r2; i++) { t2 += 2000; r2 = w2.push(2100, t2); }
-  let res2 = null; for (let i = 0; i < 8; i++) { t2 += 2000; res2 = w2.push(2000, t2) || res2; }
-  eq(res2.helped, false);                                                                            // still slow: the phone
+// slow text reads: one note when they turn slow and stay slow, one when they are back to normal
+if (Core.toPGM) {
+  const w = new Core.SlowWatch(), notes = []; let t = 0;
+  const feed = (n, ms, gap) => { for (let i = 0; i < n; i++) { t += gap; const r = w.push(ms, t); if (r) notes.push(r); } };
+  feed(20, 200, 400); eq(notes, []);
+  feed(20, 2100, 2000); eq(notes.map(n => n.slow), [true]);
+  feed(30, 180, 400); feed(30, 180, 400); eq(notes.map(n => n.slow), [true, false]);
+  assert.ok(notes[0].median > 1200 && notes[1].median < 600 && notes[1].lastedMs > 0);
+  // raw picture for the text reader: header + one grey byte per pixel
+  const pgm = Core.toPGM(new Uint8ClampedArray([10, 10, 10, 255, 200, 200, 200, 255]), 2, 1);
+  eq(Array.from(pgm), [...Buffer.from('P5\n2 1\n255\n'), 10, 200]);
 }
 // live angles: without an estimate the quarter turns; with one, the estimate, its upside-down twin, then the rest
 eq(Core.rotationPlan([], true), [0, 90, 270, 180]);
