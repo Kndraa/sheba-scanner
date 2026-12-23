@@ -87,6 +87,31 @@ for (const mode of ['adaptive', 'masked']) {
   eq(t2.visible(1700).map(r => r.code), ['KK3581']);
   assert.ok(!t2.report(t2.center, 0, c('KK3581'), null, 1800));   // the centre fallback reading the same code changes nothing
 }
+// label choice: a label as long as a code line (11-13 letters) goes first, bits of print wait, no label = no read
+if (Core.codeFit) {
+  const codeLabel = { x: 0.55, y: 0.6, w: 0.36, h: 0.1, size: 0.03, score: 12 }, logo = { x: 0.4, y: 0.42, w: 0.18, h: 0.08, size: 0.03, score: 30 };
+  assert.ok(Core.codeFit(codeLabel, 0.5) > 0.9 && Core.codeFit(logo, 0.5) < 0.05);
+  const t3 = new Core.RegionTracker(), is = (t, b) => !!t && t.box === b;
+  for (let i = 0; i < 5; i++) { t3.update([logo, codeLabel]); const p = t3.pick(); assert.ok(is(p, codeLabel), 'code-sized label first'); t3.report(p, 0, [], [], 1000 + i); }
+  t3.update([logo, codeLabel]); assert.strictEqual(t3.pick().kind, 'center', 'every 6th read is the middle');
+  const none = new Core.RegionTracker(), seen = [];
+  for (let i = 0; i < 24; i++) { none.update([]); const p = none.pick(); seen.push(p ? p.kind : '-'); }
+  eq([seen.filter(x => x === 'center').length, seen.indexOf('center')], [2, 11]);                        // no label: safety reads only
+  const tiny = new Core.RegionTracker(), got = [];
+  for (let i = 0; i < 18; i++) { tiny.update([logo]); const p = tiny.pick(); got.push(p ? p.kind : '-'); }
+  eq([got.filter(x => x === 'region').length, got.filter(x => x === 'center').length], [4, 2]);         // only bits of print: every 3rd picture
+  tiny.update([]); assert.strictEqual(tiny.pick(), null, 'a label from the picture before is not read');
+}
+// a text misread of the code a barcode just gave (one character off, not in the table) is held back until read twice
+if (Core.RegionTracker.prototype.dropMisreads) {
+  const unk = x => [{ code: x, cls: 'unknown', inSheet: false }], bar = [{ code: 'JZ7808', cls: 'strong', inSheet: true, ean: '4066748000001', size: 'M' }];
+  const mk = () => { const t = new Core.RegionTracker(); return [t, t.update([{ x: 0.1, y: 0.1, w: 0.36, h: 0.1, size: 0.03, score: 10 }])[0]]; };
+  let [t4, r4] = mk(); t4.report(t4.barcode, 0, bar, null, 1000);
+  assert.ok(!t4.report(r4, 0, unk('JZ7806'), null, 1200)); eq(t4.visible(1300).map(r => r.code), ['JZ7808']);
+  assert.ok(t4.report(r4, 0, unk('JZ7806'), null, 1500), 'read twice: shown');
+  [t4, r4] = mk(); t4.report(t4.barcode, 0, bar, null, 1000); assert.ok(t4.report(r4, 0, unk('JA1234'), null, 1200), 'a really different code is shown');
+  [t4, r4] = mk(); t4.report(r4, 0, unk('JZ7806'), null, 900); t4.report(t4.barcode, 0, bar, null, 1000); eq(t4.visible(1100).map(r => r.code), ['JZ7808']);   // misread came first
+}
 // new-tag detection adapts to the phone: with a shaky hand (holding ~15-25, moving ~45-70) it still finds the settle
 if (Core.ViewDetector) {
   const vd = new Core.ViewDetector(); let t = 0, settles = 0;

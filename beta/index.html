@@ -818,7 +818,7 @@ var Core = (function () {
   }
   function RegionTracker(opts) {
     opts = opts || {};
-    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0;
+    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0;
     this.aspect = opts.aspect || 0.5;                       // visible picture width / height
     this.center = this.makeTrack(this.centerBox(), 'center');
     this.barcode = this.makeTrack({ x: 0.5, y: 0.5, w: 0, h: 0 }, 'barcode');   // barcode reads of the whole picture
@@ -856,25 +856,66 @@ var Core = (function () {
     if (this.tracks.length > 8) { this.tracks.sort(function (a, b) { return b.score - a.score; }); this.tracks.length = 8; }
     return this.tracks;
   };
-  // which region to read this frame: best mix of text-likeness, closeness to the centre and time since last read.
-  // The centre (with zoomed views) is read when nothing is found, and every 6th frame while no
-  // region has produced anything code-like (small sewn labels that the search misses). (Beta: was every 4th; the
-  // middle found about half as many codes per read as found labels, at ~1.5x the time per frame.)
+  // How much a label looks like the one with the code on it, 0..1, from its shape. Measured on 13,000 live reads (Dec
+  // 14-23 logs): the length of a label in letter heights tells most. 11-13 letters: 1 read in 10 gave a code; under 9:
+  // 1 in 800 (logos, creases, bits of print), and those were 45% of all label reads. Letter height matters less:
+  // best at 2-4% of the picture's width.
+  var FIT_LEN = [[7, 0.02], [8.5, 0.05], [9.5, 0.18], [10.5, 0.45], [11.3, 1], [13, 1], [14.5, 0.7], [16, 0.35], [18, 0.15]];
+  var FIT_SIZE = [[0.016, 0.15], [0.02, 0.4], [0.026, 0.9], [0.029, 1], [0.04, 1], [0.05, 0.5], [0.065, 0.3], [0.08, 0.15]];
+  function along(tab, v) {
+    if (v <= tab[0][0]) return tab[0][1];
+    for (var i = 1; i < tab.length; i++) if (v <= tab[i][0]) { var a = tab[i - 1], b = tab[i]; return a[1] + (b[1] - a[1]) * (v - a[0]) / (b[0] - a[0]); }
+    return tab[tab.length - 1][1];
+  }
+  function labelLetters(b, aspect) { return b.size ? Math.max(b.w, b.h / (aspect || 0.5)) / b.size : null; }
+  function codeFit(b, aspect) { var n = labelLetters(b, aspect); return n == null ? 1 : along(FIT_LEN, n) * along(FIT_SIZE, b.size); }
+  // too short for a code line; big letters are let through (a tag held close can have its code line cut off)
+  function tooShort(b, aspect) { var n = labelLetters(b, aspect); return n != null && n < 9 && b.size < 0.05; }
+  // Which label to read in this picture, or null = read nothing, just look at the next picture.
+  //  - no label found in THIS picture: 5,151 such reads (of the middle, or of where a label was one picture ago) gave no
+  //    code at all and took 42% of the scanning time -> only look; one read of the middle every 12 pictures, to be safe
+  //  - only labels too short for a code: read every 3rd picture (every 3rd of those reads is the middle)
+  //  - else the best mix of code-likeness, text-likeness, closeness to the centre and time since the last read; every
+  //    6th read is the middle while nothing code-like was read (small sewn labels that the search misses)
   RegionTracker.prototype.pick = function () {
-    var self = this, live = this.tracks.filter(function (t) { return self.frame - t.seen <= 1; });
-    this.picks++;
-    var anyCands = this.tracks.some(function (t) { return self.frame - t.candAt < 8; });
-    if (!live.length || (!anyCands && this.picks % 6 === 0)) return this.center;
+    var self = this, live = this.tracks.filter(function (t) { return t.seen === self.frame; });
+    var recent = function (t) { return self.frame - t.candAt < 8; };
+    if (!live.length) { this.weak = 0; return ++this.empty % 12 ? null : this.center; }
+    this.empty = 0;
+    var good = live.filter(function (t) { return recent(t) || !tooShort(t.box, self.aspect); });
+    if (!good.length) { if (++this.weak % 3) return null; if (this.weak % 9 === 0) return this.center; good = live; }
+    else { this.weak = 0; this.picks++; if (!this.tracks.some(recent) && this.picks % 6 === 0) return this.center; }
     var best = null, bestP = -1;
-    live.forEach(function (t) {
+    good.forEach(function (t) {
       var confirmed = self.results.some(function (r) { return (r.trackId === t.id || t.lastCodes.indexOf(r.code) >= 0) && self.frame - r.frameSeen < 2; });
-      var p = Math.min(t.score, 40) / (0.3 + centreDist(t.box)) * (1 + Math.min(12, self.frame - t.lastOcr)) * (confirmed ? 0.15 : 1) * (self.frame - t.candAt < 6 ? 2 : 1);
+      var waited = t.lastOcr < 0 ? 6 : Math.min(12, self.frame - t.lastOcr);   // a new label doesn't push a better one aside
+      var p = codeFit(t.box, self.aspect) * Math.min(t.score, 40) / (0.3 + centreDist(t.box)) * (1 + waited) * (confirmed ? 0.15 : 1) * (self.frame - t.candAt < 6 ? 2 : 1);
       if (p > bestP) { bestP = p; best = t; }
     });
     return best;
   };
   // feed one OCR read of `track`; returns true when the list of shown results changed
+  // A text read that is not in the table and differs in one character from a code a barcode just gave is almost always
+  // that code misread (Dec 23: barcode KF6078, text "KF8078" -> a second, wrong "not in table" entry). It is held back,
+  // and shown only when it is read a second time; one already on the card goes when the barcode is read.
+  function oneOff(a, b) { if (a.length !== b.length) return false; for (var i = 0, d = 0; i < a.length; i++) if (a[i] !== b[i]) d++; return d === 1; }
+  RegionTracker.prototype.dropMisreads = function (track, cands, now) {
+    var self = this;
+    if (track.kind === 'barcode') {
+      var c = cands[0];
+      if (c && c.inSheet) this.results = this.results.filter(function (r) { return r.found || r.ean || !oneOff(r.code, c.code); });
+      return cands;
+    }
+    return cands.filter(function (c) {
+      if (c.cls !== 'unknown' || c.ean) return true;
+      if (!self.results.some(function (r) { return r.ean && r.found && now - r.seenAt < 5000 && oneOff(r.code, c.code); })) return true;
+      var again = self.held && self.held.code === c.code && now - self.held.t < 5000;
+      self.held = { code: c.code, t: now };
+      return again;
+    });
+  };
   RegionTracker.prototype.report = function (track, angle, cands, lines, now) {
+    cands = this.dropMisreads(track, cands, now);
     track.lastOcr = this.frame;
     track.lastCodes = cands.filter(function (c) { return c.cls !== 'fuzzy'; }).map(function (c) { return c.code; });
     track.sched.report(angle, cands, lines);
@@ -926,7 +967,7 @@ var Core = (function () {
     return this.results.slice().sort(function (a, b) { return centreDist({ x: a.cx, y: a.cy, w: 0, h: 0 }) - centreDist({ x: b.cx, y: b.cy, w: 0, h: 0 }); });
   };
   RegionTracker.prototype.clearResults = function () {
-    this.results = [];
+    this.results = []; this.held = null;
     this.tracks.concat([this.center, this.barcode]).forEach(function (t) { t.filter.reset(); });
   };
 
@@ -1247,7 +1288,7 @@ var Core = (function () {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
     barcodeUrl: barcodeUrl, barcodeKey: barcodeKey, buildBarcodeIndex: buildBarcodeIndex,
-    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
+    codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
     estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch, toPGM: toPGM
@@ -1259,7 +1300,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.0.4';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.0.5';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1939,6 +1980,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var w = W / sc, h = H / sc;
     return { x: (vw - w) / 2, y: (vh - h) / 2, w: w, h: h };
   }
+  var looks = { n: 0, ms: 0 };                               // pictures looked at without reading since the last log entry
   // One frame: look for labels on a small copy of the visible picture, pick one region, read it at full resolution.
   function tick() {
     if (frameInFlight) return;                 // exactly one scan loop: the frame in flight schedules the next tick
@@ -1961,7 +2003,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       if (pf) BgGrab.test(pf, video, V, dw, dh, dimg);
       PageWatch.work('grabFind', w0);
     }
-    var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
+    var track, view, look = false, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
     if (vf) fl.bg = true;
     var bgFailed = function (e) { BgGrab.failed(e && e.message || e); throw e; };
@@ -1978,7 +2020,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (vw.moving || labelNow) lastLiveAt = Date.now();
         if (vw.settled) fl.newView = true;
         fl.thr = [vw.move, vw.settle];                           // this phone's current moving / settled levels
-        track = tracker.pick(); view = track.sched.nextView();
+        track = tracker.pick();
+        look = !track;                                           // nothing worth reading: only measure sharpness (for the "too close" hint)
+        if (look) { track = tracker.center; view = track.sched.views[0]; } else view = track.sched.nextView();
+        if (!look) fl.labels = tracker.tracks.filter(function (t) { return t.seen === tracker.frame; }).map(function (t) {   // for judging the choice later
+          return [t.id, Math.round(10 * (Core.labelLetters(t.box, V.w / V.h) || 0)) / 10, Math.round((t.box.size || 0) * 1000), Math.round(t.score), Math.round((t.box.x + t.box.w / 2) * 100), Math.round((t.box.y + t.box.h / 2) * 100)]; });
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
         var s = Core.cropScale(track.kind === 'center' ? null : b, zw, zh, V.w, outSide), ow = Math.max(16, Math.round(zw * s)), oh = Math.max(16, Math.round(zh * s));
@@ -1993,13 +2039,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         fl.region = track.kind === 'center' ? 'center' : track.id; fl.crop = [Math.round(zw), Math.round(zh)]; fl.ocrSize = [ow, oh];
         fl.view = view.mode + view.offset + (view.flat ? 'f' : '') + 'x' + view.zoom;
         tm.p0 = performance.now();
-        drawOverlay(track);
-        var opt = { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) };
+        drawOverlay(look ? null : track);
+        var opt = { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: look ? 1e12 : track.sched.minSharpness(view) };   // 1e12: stops after measuring
         if (vf) { var sx = Math.round(V.w) / V.w, sy = Math.round(V.h) / V.h;   // same picture the label was found in, still in the worker
           return prepCall({ op: 'grabPre', x: (x - V.x) * sx, y: (y - V.y) * sy, w: zw * sx, h: zh * sy, ow: ow, oh: oh, opt: opt }, null, 4000).catch(bgFailed); }
         return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: opt }, [img.data.buffer]);
       })
       .then(function (pre) {
+        if (look) { fl.sharp = pre.sharpness; noteCloseness(track, pre.sharpness, pre.sharpness < track.sched.minSharpness(view), fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2); return null; }
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
         noteCloseness(track, pre.sharpness, pre.skipped, fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2);
         fl.sharp = pre.sharpness;
@@ -2043,12 +2090,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (vf) fl.ms.grab = Math.round(tm.grab || 0);           // background copy, part of search
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
         if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
-        var w3 = performance.now(); UsageLog.frame(fl, ocrCanvas2); PageWatch.work('log', w3);
+        var w3 = performance.now();
+        if (look && !fl.error && !fl.tooCloseStart) { looks.n++; looks.ms += fl.ms.total; if (fl.newView) looks.newView = true; }   // counted on the next read's entry
+        else {
+          if (look) fl.look = true;
+          if (looks.n) { fl.looks = [looks.n, looks.ms]; if (looks.newView) fl.newView = true; looks = { n: 0, ms: 0 }; }
+          UsageLog.frame(fl, ocrCanvas2);
+        }
+        PageWatch.work('log', w3);
         frameInFlight = false;
         drawOverlay(null);
         updateHint();
         var idle = idleNow();                                    // empty, still picture for a while -> save battery
-        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
+        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : look ? 40 : 20);
       });
   }
   // what one text read found: candidate codes (plus a printed EAN looked up in the barcode table) and whether it
@@ -2073,14 +2127,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function idleNow() { var now = Date.now(); return now - lastCodeLikeAt > 20000 && now - lastLiveAt > 5000; }
   // ---------- "too close" hint ----------
   // Phone cameras can't focus closer than ~7-10 cm, and many phones switch to a worse lens when something gets very
-  // close. Two cases, each needing 2 frames in a row while the picture is fairly steady (blur while moving is motion
+  // close. Two cases, each needing 2 frames in a row, 0.3 s apart, while the picture is fairly steady (blur while moving is motion
   // blur, not closeness): (a) the label being read covers a large area of the picture and is much blurrier than this
   // phone's best of the last 5 s; (b) a label was big within the last 3 s and now the picture is so blurry that no
   // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. "Big" is by area AND
   // tag-like proportions (width/height between 1:3 and 3:1): a single line of text is often found as a wide, thin
   // label, and hangers / plastic edges as tall, thin ones (two false alarms in a real session came from 15x72% and
   // 27x81% "labels").
-  var sharpRef = [], tooCloseRun = 0, tooCloseUntil = 0, lastBigAt = 0;
+  var sharpRef = [], tooCloseRun = 0, tooCloseSince = 0, tooCloseUntil = 0, lastBigAt = 0;
   function noteCloseness(track, sharp, skipped, fl, steady) {
     var now = Date.now(), b = track.box;
     sharpRef = sharpRef.filter(function (r) { return now - r.t < 5000; });
@@ -2093,7 +2147,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var bigBlurry = steady && region && tagShape && area >= 0.3 && (skipped || sharp < 0.35 * best);
     var lostInBlur = steady && !region && now - lastBigAt < 3000 && (skipped || sharp < 0.15 * best);
     tooCloseRun = bigBlurry || lostInBlur ? tooCloseRun + 1 : 0;
-    if (tooCloseRun >= 2) { tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
+    if (tooCloseRun === 1) tooCloseSince = now;
+    if (tooCloseRun >= 2 && now - tooCloseSince >= 300) { if (now > tooCloseUntil) fl.tooCloseStart = true; tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
   }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
 
