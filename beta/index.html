@@ -1259,7 +1259,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.10.3';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.0.4';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1756,7 +1756,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // page's own copy of the same moment (same size, same way up), and again when the phone is turned. Any error or no
   // answer in 4 s goes back to the old way; after 3 of them (barcodes: 2) for good, until the app is reloaded. Every 10th barcode try stays on the old way, as a safety net and to compare.
   var BgGrab = (function () {
-    var state = 'test', why = '', testing = false, nextTest = 0, tests = 0, bw = null, bwState = 'none', seq = 0, waiting = {}, tries = 0, fails = 0, bwFails = 0, proven = '';
+    var state = 'test', why = '', testing = false, nextTest = 0, tests = 0, bw = null, bwState = 'none', seq = 0, waiting = {}, tries = 0, fails = 0, bwFails = 0, turnedSeen = 0, proven = '';
     function can() { return !!(window.VideoFrame && window.OffscreenCanvas && window.Worker); }
     function log(o) { o.type = 'grab'; UsageLog.event(o); }
     function off(reason) { if (state === 'off') return; state = 'off'; why = String(reason).slice(0, 120); log({ state: 'off', why: why, tests: tests }); }
@@ -1773,23 +1773,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return f;
       } catch (e) { failed('no frame: ' + (e && e.message || e)); return null; }
     }
-    // img: the page's own small copy, taken in the same task as the frame, so both show the same moment
-    function test(video, V, dw, dh, img) {
-      if (state !== 'test' || testing || Date.now() < nextTest) return;
-      if (!can()) { off('not supported'); return; }
-      var f = frame(video); if (!f) return;
-      var mine = Core.thumb(img), turned = Uint8Array.from(mine).reverse(), contrast = Core.thumbDiff(mine, turned);
-      var now = shape(video); testing = true; tests++;
+    // The frame for a check must be taken BEFORE the page makes its own copy: that copy blocks the page ~65 ms on a phone,
+    // and a frame taken after it shows a later moment. In 1.3.10.3 that made every check fail while the phone moved.
+    function testFrame(video) {
+      if (state !== 'test' || testing || Date.now() < nextTest) return null;
+      if (!can()) { off('not supported'); return null; }
+      return frame(video);
+    }
+    // f: from testFrame; img: the page's own small copy, made right after it
+    function test(f, video, V, dw, dh, img) {
+      var mine = Core.thumb(img), now = shape(video), W = 24, H = 32; testing = true; tests++;
+      function turned(fx, fy) { return mine.map(function (_, i) { var x = i % W, y = (i - x) / W; return mine[(fy ? H - 1 - y : y) * W + (fx ? W - 1 - x : x)]; }); }
       prepCall({ op: 'probe', frame: f, V: { x: V.x, y: V.y, w: V.w, h: V.h }, dw: dw, dh: dh }, [f], 4000).then(function (r) {
         testing = false; if (state !== 'test') return;
-        var diff = Core.thumbDiff(mine, r.thumb);
-        // clear match: small difference, and clearly smaller than against the picture upside down (needs some contrast)
-        if (diff <= 8 && contrast >= 3 * Math.max(diff, 2)) { state = 'on'; proven = now; log({ state: 'on', diff: Math.round(diff * 10) / 10, contrast: Math.round(contrast), copyMs: Math.round(r.ms), tests: tests }); }
-        else if (diff > 25 && tests >= 5) off('picture differs (' + Math.round(diff) + ')');
-        else {                                             // plain or moving picture: try again
-          nextTest = Date.now() + 500;
-          if (tests === 20) log({ state: 'unproven', diff: Math.round(diff * 10) / 10, contrast: Math.round(contrast), tests: tests });
-        }
+        var d = [mine, turned(true, true), turned(true, false), turned(false, true)].map(function (m) { return Math.round(Core.thumbDiff(m, r.thumb) * 10) / 10; });
+        var wrong = Math.min(d[1], d[2], d[3]), o = { diff: d[0], turned: d[1], mirrored: d[2], flipped: d[3], copyMs: Math.round(r.ms), tests: tests };
+        if (d[0] <= 12 && wrong >= 3 * Math.max(d[0], 2)) { state = 'on'; proven = now; o.state = 'on'; log(o); return; }
+        if (wrong <= 12 && d[0] >= 3 * Math.max(wrong, 2) && ++turnedSeen >= 3) { log(o); off('picture turned'); return; }
+        nextTest = Date.now() + (tests < 20 ? 500 : 2000);   // plain or unclear picture: keep trying, never give up over it
+        if (tests === 5 || tests === 20) { o.state = 'unproven'; log(o); }
       }, function (e) { testing = false; failed(e && e.message || e); });
     }
     // barcodes: the phone's own detector inside a worker
@@ -1817,8 +1819,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }
     function ready(video) { if (state === 'on' && proven !== shape(video)) { state = 'test'; tests = 0; nextTest = 0; } return state === 'on'; }
     return {
-      cameraStarted: function () { if (state === 'on') state = 'test'; tests = 0; nextTest = 0; fails = 0; bwFails = 0; },
-      test: test, failed: failed,
+      cameraStarted: function () { if (state === 'on') state = 'test'; tests = 0; nextTest = 0; fails = 0; bwFails = 0; turnedSeen = 0; },
+      testFrame: testFrame, test: test, failed: failed,
       frame: function (video) { return ready(video) ? frame(video) : null; },
       // a frame for the barcode worker, or null = read this one the old way
       barcodeFrame: function (video) {
@@ -1952,10 +1954,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var vf = BgGrab.frame(video), dimg = null;               // background copy when it has proven itself, else copy here
     if (vf) PageWatch.work('takeFrame', w0);
     else {
+      var pf = BgGrab.testFrame(video);
       det.width = dw; det.height = dh;
       detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
       dimg = detCtx.getImageData(0, 0, dw, dh);
-      BgGrab.test(video, V, dw, dh, dimg);
+      if (pf) BgGrab.test(pf, video, V, dw, dh, dimg);
       PageWatch.work('grabFind', w0);
     }
     var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
