@@ -138,6 +138,10 @@ if (Core.looksUpsideDown) {   // real upside-down reads from the logs vs fabric 
   eq(['LF FL 3 A F W P YR Y PA FA 45', 'A XW EN PI', 'N WR N 5 TY J', 'KK'].map(Core.looksUpsideDown), [false, false, false, false]);
   eq(['KF6G72 34989 27110', 'KH072 TTSWPNT ALK NOIR', 'LJ TP KQ8469 WLPNTD'].map(Core.looksUpsideDown), [false, false, false]);   // near-miss codes the right way up
 }
+if (Core.looksUpsideDown && !Core.LiveScheduler.prototype.flipNext) {   // 1.4.0.6 rule: more upside-down stickers, no right-way-up prices
+  eq(['L 06692 LYSS', '86 LOLPSM', 'OL 08 CLOO9AM', '6 LOLPSM 2', 'L L6669Z LPSSING FNT', 'LY 08608 UN'].map(Core.looksUpsideDown), [true, true, true, true, true, true]);
+  eq(['31980 27110', 'TNN 41990 35585', 'JMEE41 W44440 26990', 'AR W G 82 333 51 A ANT N AEE SN Z'].map(Core.looksUpsideDown), [false, false, false, false]);
+}
 // slow text reads: one note when they turn slow and stay slow, one when they are back to normal
 if (Core.toPGM) {
   const w = new Core.SlowWatch(), notes = []; let t = 0;

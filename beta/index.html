@@ -74,6 +74,15 @@ button{cursor:pointer}
 #actions{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-b));background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
 .bigbtn{flex:1;min-height:54px;border-radius:14px;border:0;background:rgba(255,255,255,.94);color:#111;font-size:17px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:8px}
 .bigbtn svg{width:22px;height:22px}
+/* "Lock screen" in a browser tab: the phone turned the page sideways; turn it back, the camera picture stays as it is */
+html.turned{overflow:hidden}
+html.turned body{position:fixed;left:0;top:0;width:var(--pw);height:var(--ph);transform-origin:0 0}
+html.turned.left body{transform:translateY(var(--pw)) rotate(-90deg);--safe-t:env(safe-area-inset-left,0px);--safe-b:env(safe-area-inset-right,0px)}
+html.turned.right body{transform:translateX(var(--ph)) rotate(90deg);--safe-t:env(safe-area-inset-right,0px);--safe-b:env(safe-area-inset-left,0px)}
+#cam{position:absolute;inset:0}
+html.turned #cam{inset:auto;left:50%;top:50%;width:var(--ph);height:var(--pw)}
+html.turned.left #cam{transform:translate(-50%,-50%) rotate(90deg)}
+html.turned.right #cam{transform:translate(-50%,-50%) rotate(-90deg)}
 /* ---------- overlay pages ---------- */
 .page{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--fg);overflow:auto;-webkit-overflow-scrolling:touch}
 .page-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:calc(var(--safe-t) + 8px) 8px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
@@ -123,8 +132,10 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
 </head>
 <body>
 <div id="app">
-  <video id="video" playsinline muted autoplay></video>
-  <canvas id="overlay" aria-hidden="true"></canvas>
+  <div id="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+  </div>
   <div id="topbar">
     <button id="dataChip" class="chip" type="button"><span class="dot"></span><span id="dataChipText"></span></button>
     <div class="spacer"></div>
@@ -197,17 +208,18 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
       <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
     </section>
     <section class="box">
-      <h2 data-i18n="dataSource"></h2>
-      <div id="dataInfo" class="status"></div>
-      <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
-      <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
-      <div class="small" data-i18n="sourceHelp"></div>
-      <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
-      <div id="srcStatus" class="status" role="status"></div>
+      <label class="row check" style="margin:0"><input id="lockToggle" type="checkbox" style="width:22px;height:22px"> <span><b data-i18n="lockScreen"></b><br><span class="small" data-i18n="lockScreenHelp"></span></span></label>
     </section>
     <section class="box">
       <details id="advancedBox">
         <summary><h2 data-i18n="advanced"></h2><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <h3 data-i18n="dataSource"></h3>
+        <div id="dataInfo" class="status"></div>
+        <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
+        <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+        <div class="small" data-i18n="sourceHelp"></div>
+        <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
+        <div id="srcStatus" class="status" role="status"></div>
         <h3 data-i18n="debugging"></h3>
         <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
         <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
@@ -719,11 +731,6 @@ var Core = (function () {
   }
   LiveScheduler.prototype.next = function (boxes) {
     var plan = rotationPlan(boxes, true), angle;
-    if (this.flip != null && this.sticky == null) {             // a sharp nonsense read asked for its upside-down twin
-      angle = this.flip; this.flip = null; this.tried.push(angle);
-      return { angle: angle, planLength: plan.length, flipped: true };
-    }
-    this.flip = null;
     if (this.sticky != null) {
       var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
       angle = st;
@@ -738,26 +745,24 @@ var Core = (function () {
     }
     return { angle: angle, planLength: plan.length };
   };
-  // Upside-down tags: a read of a found label that gives no code but looks like upside-down text is often the code
-  // upside down (real logs: "959LL 0CE S66VZ" at 271 deg, then JZ4995 at 90 deg). Then the very next frame tries the
-  // opposite angle, instead of waiting for the upside-down tries at the end of the plan. At most once per 1 s per
-  // label; never while an angle is working (sticky). Returns the angle it will try, or null.
-  // looksUpsideDown: 6+ letters/digits with a chunk of 3+ characters holding 2+ digits - upside-down prices and codes
-  // still read as digits ("2 088 08 S094", "S088Z 086E 82094M"), fabric and blur rarely do. On four real sessions
-  // this caught 7 of 10 upside-down cases and asked for a flip on ~10% of frames.
-  // Not when the read already holds a near-miss code the right way up - two letters then mostly digits, like
-  // "KF6G72" (KF6072), "KH072", "KQ8469" (KQ6469): flipping those turned away from the angle that was nearly working.
+  // Upside-down tags: a read of a found label that gives no code but looks like a price sticker upside down ("L 06692
+  // LYSS" = JM5541 + 269.90) is turned and read again at once, in the same picture. (Until 1.4.0.5 the next picture was
+  // turned, at most once per second; by then the label had often moved on or another one was picked.)
+  // The rule was checked on 2,078 real reads whose picture was read again turned by 180 degrees: it catches 87 of the
+  // 97 upside-down labels and asks for a second read of 12% of the others (before: 83 and 21%).
   function looksUpsideDown(text) {
-    var t = String(text || '').toUpperCase(), words = t.split(/\s+/);
-    if (t.replace(/[^A-Z0-9]/g, '').length < 6) return false;
-    if (words.some(function (w) { return /^[A-Z]{2}[A-Z0-9]{3,6}$/.test(w) && (w.match(/\d/g) || []).length >= 3; })) return false;
-    return words.some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
+    var t = String(text || '').toUpperCase(), words = t.split(/\s+/).filter(Boolean), all = t.replace(/[^A-Z0-9]/g, '');
+    function digits(w) { return (w.match(/\d/g) || []).length; }
+    function any(re, min) { return words.some(function (w) { return re.test(w) && digits(w) >= min; }); }
+    if (all.length < 6) return false;
+    // the right way up already: a near-miss code ("KF6G72", "KQ8469") or a price ("26990", "31980")
+    if (any(/^[A-Z]{2}[A-Z0-9]{3,6}$/, 3) || any(/^[1-9]\d{2}[089]0$/, 5)) return false;
+    // many tiny scattered pieces: fabric, blur
+    if (words.length > 6 && words.filter(function (w) { return w.length <= 2; }).length >= 0.6 * words.length) return false;
+    return any(/^[0-9A-Z]{4,8}[A-Z]M$/, 0) && any(/[0-9LO]/, 0) ||      // K... upside down ends in ...M: "LOLPSM" = KS4101
+      any(/^[0O][0-9A-Z]/, 1) && any(/^.{3,}$/, 1) ||                   // prices end in 90 / 80: upside down they start with 0
+      any(/^.{3,}$/, 2);
   }
-  LiveScheduler.prototype.flipNext = function (angle, now) {
-    if (this.sticky != null || now - (this.flipAt || -1e9) < 1000) return null;
-    this.flipAt = now; this.flip = ((angle + 180) % 360 + 360) % 360;
-    return this.flip;
-  };
   // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
   // another chance: zoom 1 = the whole region, zoom > 1 = its centre enlarged (small sewn labels).
   LiveScheduler.prototype.nextView = function () { return this.views[this.f++ % this.views.length]; };
@@ -1239,7 +1244,7 @@ var Core = (function () {
   // estimate put the text in the right direction (upright/upside-down vs sideways) 80 of 80 times, as they were and
   // turned 90 degrees. So: each estimated angle straight followed by its upside-down twin (same direction), and only
   // then the other direction (0, 90, 270, 180) for when there is no estimate or it is wrong. Upside-down text that reads as
-  // nonsense also triggers the twin straight away (flipNext). Uploads keep the old order (photos can be any way round).
+  // upside-down looking text also has the twin read straight away. Uploads keep the old order (photos can be any way round).
   function rotationPlan(boxes, flipLast) {
     var plan = [];
     function add(a) {
@@ -1300,7 +1305,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.0.5';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.0.6';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1316,7 +1321,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
+  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', lock: NS + '.lock', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
@@ -1339,7 +1344,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       sourceLabel: 'קישור לגיליון (או קישור CSV / Apps Script)', saveLoad: 'שמירה וטעינה', refresh: 'רענון נתונים',
       sourceHelp: 'הקישור נשמר רק בטלפון הזה, לא בקוד האפליקציה.',
       setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
-      language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
+      language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה', lockScreen: 'נעילת מסך', lockScreenHelp: 'האפליקציה נשארת לאורך גם כשמסובבים את הטלפון',
       shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
       advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
       importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
@@ -1374,7 +1379,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       sourceLabel: 'Sheet link (or a CSV / Apps Script link)', saveLoad: 'Save & load', refresh: 'Refresh data',
       sourceHelp: 'The link is stored on this phone only, not in the app code.',
       setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
-      language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
+      language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark', lockScreen: 'Lock screen', lockScreenHelp: 'The app stays vertical when you turn the phone',
       shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
       advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
       importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
@@ -1618,16 +1623,40 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
 
   // ---------- layout: aiming box sits between the top bar and the result sheet ----------
+  // ---------- "Lock screen" (on unless switched off): the app stays vertical when the phone is turned ----------
+  // Opened from the home screen the browser really locks the screen. In a browser tab it refuses (allowed only in full
+  // screen), so there the page is turned back by CSS: everything but the camera picture, which the browser already
+  // delivers the right way up for the turned screen. While a text field is in use the page is let go, because the
+  // keyboard follows the phone. Phones only: tablets and computers are left alone.
+  var turned = false, realLock = null;
+  function lockOn() { return localStorage.getItem(LS.lock) !== '0'; }
+  function lockScreen() {
+    try {
+      var so = window.screen && screen.orientation;
+      if (so && so.lock) so.lock(lockOn() ? 'portrait' : 'any').then(function () { realLock = true; }, function () { realLock = false; });
+    } catch (e) { /* not supported */ }
+    keepVertical();
+  }
+  function typing() { var a = document.activeElement; return !!a && a.tagName === 'INPUT' && /^(text|url|search|tel|number)$/.test(a.type); }
+  function keepVertical() {
+    var so = window.screen && screen.orientation, W = window.innerWidth, H = window.innerHeight, c = document.documentElement;
+    turned = !!(lockOn() && so && /^landscape/.test(so.type) && W > H && Math.min(screen.width, screen.height) < 600 &&
+      window.matchMedia('(pointer: coarse)').matches && !typing());
+    var right = turned && so.angle === 270;
+    c.classList.toggle('turned', turned); c.classList.toggle('left', turned && !right); c.classList.toggle('right', right);
+    if (turned) { c.style.setProperty('--pw', H + 'px'); c.style.setProperty('--ph', W + 'px'); }   // the page's own width and height
+    layout();
+  }
   function layout() {
-    var W = window.innerWidth, H = window.innerHeight;
-    var top = $('topbar').getBoundingClientRect().bottom + 12;
+    var W = window.innerWidth, H = window.innerHeight, pageH = turned ? W : H;
+    var top = $('topbar').offsetTop + $('topbar').offsetHeight + 12;
     $('hint').style.top = top + 'px';
     $('debug').style.top = (top + 52) + 'px';
     var ov = $('overlay'), dpr = window.devicePixelRatio || 1;
     if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
     var s = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s')) || 1;
-    var actionsH = $('actions').getBoundingClientRect().height;
-    $('sheet').style.maxHeight = Math.max(140, Math.min(H - actionsH - top - 60, 290 * s, H * 0.5)) + 'px';
+    var actionsH = $('actions').offsetHeight;
+    $('sheet').style.maxHeight = Math.max(140, Math.min(pageH - actionsH - top - 60, 290 * s, pageH * 0.5)) + 'px';
   }
   // thin outline around the label(s) being read; green = a code from it is on the card. Debug setting, off by default.
   function drawOverlay(reading) {
@@ -1747,7 +1776,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function makePrepWorker() {
     // grab ops: the camera picture arrives as a VideoFrame and is copied to memory HERE (that copy takes ~65 ms on a
     // phone and used to block the page 2-3 times per read). full = the visible picture, kept for the crop that follows.
-    var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null,full=null,fullC,small,smallC,cut,cutC;' +
+    var src = $('core').textContent + '\n' + 'var last=null,lastId=0,prevThumb=null,full=null,fullC,small,smallC,cut,cutC;' +
       'function cv(w,h){var c=new OffscreenCanvas(w,h);return c;}' +
       'function take(m){var t=performance.now(),V=m.V,W=Math.round(V.w),H=Math.round(V.h);try{if(!full){full=cv(W,H);fullC=full.getContext("2d",{willReadFrequently:true});small=cv(1,1);smallC=small.getContext("2d",{willReadFrequently:true});cut=cv(1,1);cutC=cut.getContext("2d",{willReadFrequently:true});}' +
       'if(full.width!==W||full.height!==H){full.width=W;full.height=H;}fullC.drawImage(m.frame,V.x,V.y,V.w,V.h,0,0,W,H);}finally{m.frame.close();}' +
@@ -1758,8 +1787,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       'if(m.op==="grabPre"){var t1=performance.now();cut.width=m.ow;cut.height=m.oh;cutC.imageSmoothingQuality="high";cutC.drawImage(full,m.x,m.y,m.w,m.h,0,0,m.ow,m.oh);var cd=cutC.getImageData(0,0,m.ow,m.oh);m.op="pre";m.img={data:cd.data,width:m.ow,height:m.oh};g={ms:performance.now()-t1};}' +
       'if(m.op==="detect"){var th=Core.thumb(m.img),df=Core.thumbDiff(th,prevThumb);if(df<=4){r={same:true,diff:df};}else{prevThumb=th;r={regions:Core.detectRegions(m.img),diff:df};}}' +
       'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
-      'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
-      'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
+      'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);lastId=m.id;r={pic:m.id,skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
+      'else{if(m.pic&&m.pic!==lastId)throw new Error("another picture came in between");var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
       'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
       'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
       'if(g)r.grabMs=g.ms;postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
@@ -1917,7 +1946,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
-        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
+        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], lock: !lockOn() ? 'off' : realLock ? 'screen' : 'page', turned: turned, sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
       logCamera(track); BgGrab.cameraStarted();
       batteryNow().then(function (bat) { if (bat) UsageLog.event({ type: 'battery', level: bat.level, charging: bat.charging }); });
     }).catch(function (e) {
@@ -2003,7 +2032,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       if (pf) BgGrab.test(pf, video, V, dw, dh, dimg);
       PageWatch.work('grabFind', w0);
     }
-    var track, view, look = false, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
+    var track, view, look = false, angle, pic, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
     if (vf) fl.bg = true;
     var bgFailed = function (e) { BgGrab.failed(e && e.message || e); throw e; };
@@ -2052,8 +2081,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
         var nx = track.sched.next(pre.boxes); angle = nx.angle; fl.angle = angle;
-        if (nx.flipped) fl.flipped = true;                       // this frame is the upside-down retry
-        return prepCall({ op: 'rot', angle: angle });
+        pic = pre.pic;
+        return prepCall({ op: 'rot', angle: angle, pic: pic });
       })
       .then(function (r) {
         if (!r) return null;
@@ -2063,20 +2092,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return recognize(c).then(function (res) { res.canvas = c; return res; });
       })
       .then(function (res) {
-        if (!res) return;
+        if (!res) return null;
         tm.ocr = performance.now() - tm.o0;
+        readOf(res);
+        if (res.cands.length || track.kind !== 'region' || !Core.looksUpsideDown(res.text) || !scanning || document.hidden || overlayOpen()) return res;
+        // looks like a sticker upside down: turn the same picture and read it again now
+        var ta = (angle + 180) % 360, o1 = performance.now(), c;
+        return prepCall({ op: 'rot', angle: ta, pic: pic }).then(function (r) { c = toCanvas(r); c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 }; return recognize(c); }).then(function (res2) {
+          readOf(res2); res2.canvas = c; tm.turn = performance.now() - o1;
+          track.sched.tried.push(ta);
+          var better = res2.cands.length > 0 || (res2.codeLike && !res.codeLike);
+          fl.turned = [better ? 1 : 0, String((better ? res : res2).text).replace(/\s+/g, ' ').trim().slice(0, 60)];   // [turned read used, text of the other one]
+          if (!better) return res;
+          angle = ta; fl.angle = ta; return res2;
+        }, function () { return res; });
+      })
+      .then(function (res) {
+        if (!res) return;
         noteFrameTime(performance.now() - t0);
         var sw = slowWatch.push(Math.round(tm.ocr), Date.now());
         PageWatch.read();
         if (sw) { UsageLog.event({ type: 'slowReads', slow: sw.slow, median: sw.median, reads: sw.reads, lastedMs: sw.lastedMs, barcodeMs: recentBarcodeMs() }); if (sw.slow) PageWatch.probe('slow reads'); }
         if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
-        readOf(res);
         var cands = res.cands, codeLike = res.codeLike;
         if (codeLike) lastCodeLikeAt = Date.now();
         var changed = tracker.report(track, angle, cands, res.lines, Date.now());
-        if (!cands.length && track.kind === 'region' && Core.looksUpsideDown(res.text)) {
-          var fa = track.sched.flipNext(angle, Date.now()); if (fa != null) fl.flipNext = fa;   // try it upside down next
-        }
         fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
         fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
         fl.codeLike = codeLike;
@@ -2087,6 +2127,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
+        if (tm.turn) fl.ms.turn = Math.round(tm.turn);
         if (vf) fl.ms.grab = Math.round(tm.grab || 0);           // background copy, part of search
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
         if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
@@ -2510,7 +2551,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // ---------- settings / setup / share link ----------
   function openSettings() {
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
+    if (!index) $('advancedBox').open = true;                 // no data yet: the sheet link is what they came for
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
+    $('lockToggle').checked = lockOn();
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
     $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
@@ -2579,6 +2622,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         UsageLog.trim().then(showLogSize);
       });
     };
+    $('lockToggle').onchange = function () { localStorage.setItem(LS.lock, this.checked ? '1' : '0'); lockScreen(); };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { if (!window.confirm(t('clearDataConfirm'))) return; localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
@@ -2592,7 +2636,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('uploadClose').onclick = function () { uploadCancel = true; $('uploadPage').hidden = true; kick(); };
     $('uploadCancel').onclick = function () { uploadCancel = true; };
     $('camRetry').onclick = function () { startCamera(); };
-    window.addEventListener('resize', layout);
+    window.addEventListener('resize', keepVertical);
+    if (window.screen && screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', keepVertical);
+    document.addEventListener('focusin', keepVertical); document.addEventListener('focusout', function () { setTimeout(keepVertical, 50); });
+    lockScreen();
     setInterval(function () { if (!document.hidden && navigator.onLine && localStorage.getItem(LS.src)) refreshData({ quiet: true, auto: true }).catch(function () {}); }, AUTO_MS);
     window.addEventListener('online', function () { hideBanner(); refreshData({ quiet: true }).catch(function () { showDataBanner(); }); });
     window.addEventListener('offline', showDataBanner);
