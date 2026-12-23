@@ -74,15 +74,6 @@ button{cursor:pointer}
 #actions{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-b));background:rgba(0,0,0,.55);backdrop-filter:blur(8px)}
 .bigbtn{flex:1;min-height:54px;border-radius:14px;border:0;background:rgba(255,255,255,.94);color:#111;font-size:17px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:8px}
 .bigbtn svg{width:22px;height:22px}
-/* "Lock screen" in a browser tab: the phone turned the page sideways; turn it back, the camera picture stays as it is */
-html.turned{overflow:hidden}
-html.turned body{position:fixed;left:0;top:0;width:var(--pw);height:var(--ph);transform-origin:0 0}
-html.turned.left body{transform:translateY(var(--pw)) rotate(-90deg);--safe-t:env(safe-area-inset-left,0px);--safe-b:env(safe-area-inset-right,0px)}
-html.turned.right body{transform:translateX(var(--ph)) rotate(90deg);--safe-t:env(safe-area-inset-right,0px);--safe-b:env(safe-area-inset-left,0px)}
-#cam{position:absolute;inset:0}
-html.turned #cam{inset:auto;left:50%;top:50%;width:var(--ph);height:var(--pw)}
-html.turned.left #cam{transform:translate(-50%,-50%) rotate(90deg)}
-html.turned.right #cam{transform:translate(-50%,-50%) rotate(-90deg)}
 /* ---------- overlay pages ---------- */
 .page{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--fg);overflow:auto;-webkit-overflow-scrolling:touch}
 .page-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:calc(var(--safe-t) + 8px) 8px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
@@ -132,10 +123,8 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
 </head>
 <body>
 <div id="app">
-  <div id="cam">
-    <video id="video" playsinline muted autoplay></video>
-    <canvas id="overlay" aria-hidden="true"></canvas>
-  </div>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay" aria-hidden="true"></canvas>
   <div id="topbar">
     <button id="dataChip" class="chip" type="button"><span class="dot"></span><span id="dataChipText"></span></button>
     <div class="spacer"></div>
@@ -206,9 +195,6 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
     <section class="box">
       <h2 data-i18n="theme"></h2>
       <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
-    </section>
-    <section class="box">
-      <label class="row check" style="margin:0"><input id="lockToggle" type="checkbox" style="width:22px;height:22px"> <span><b data-i18n="lockScreen"></b><br><span class="small" data-i18n="lockScreenHelp"></span></span></label>
     </section>
     <section class="box">
       <details id="advancedBox">
@@ -1305,7 +1291,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.0.6';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.0.7';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1321,7 +1307,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   var OCR_PARAMS = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', user_defined_dpi: '300' };
   var OCR_INIT = { load_system_dawg: '0', load_freq_dawg: '0' };
   var APP_OCR = { box: [0.8, 0.6], outSide: 864, uploadMax: 1600, uploadOffset: 30 };
-  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', lock: NS + '.lock', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
+  var LS = { src: NS + '.source', cache: NS + '.cache.v1', lang: NS + '.lang', theme: NS + '.theme', scale: NS + '.scale', debug: NS + '.debug', boxes: NS + '.boxes', logCrops: NS + '.logCrops', logUnlimited: NS + '.logUnlimited', barcodes: NS + '.barcodes.v1' };
 
   // ---------- strings ----------
   var T = {
@@ -1344,7 +1330,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       sourceLabel: 'קישור לגיליון (או קישור CSV / Apps Script)', saveLoad: 'שמירה וטעינה', refresh: 'רענון נתונים',
       sourceHelp: 'הקישור נשמר רק בטלפון הזה, לא בקוד האפליקציה.',
       setupShareHint: 'קיבלתם קישור מעמית? פתחו אותו בטלפון והאפליקציה תוגדר לבד.',
-      language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה', lockScreen: 'נעילת מסך', lockScreenHelp: 'האפליקציה נשארת לאורך גם כשמסובבים את הטלפון',
+      language: 'שפה', cardSize: 'גודל כרטיס התוצאה', dataSource: 'מקור הנתונים', theme: 'ערכת צבעים', themeAuto: 'אוטומטי', themeLight: 'בהיר', themeDark: 'כהה',
       shareTitle: 'קישור לעמיתים', shareHelp: 'שלחו לעמית; כשיפתח אותו בטלפון שלו מקור הנתונים יוגדר אוטומטית. הקישור נותן גישת צפייה לגיליון — שתפו רק עם הצוות.', shareBtn: 'שיתוף הקישור', copied: 'הקישור הועתק',
       advanced: 'מתקדם', debugging: 'דיבאג', boxesToggle: 'להציג מסגרות סביב התוויות שזוהו', debugToggle: 'להציג מה המצלמה קוראת', clearData: 'מחיקת הנתונים השמורים', cleared: 'הנתונים השמורים נמחקו',
       importAsk: 'להשתמש במקור הנתונים מהקישור ששלחו לכם?', importYes: 'כן, להשתמש', importNo: 'לא',
@@ -1379,7 +1365,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       sourceLabel: 'Sheet link (or a CSV / Apps Script link)', saveLoad: 'Save & load', refresh: 'Refresh data',
       sourceHelp: 'The link is stored on this phone only, not in the app code.',
       setupShareHint: 'Got a link from a coworker? Open it on this phone and the app sets itself up.',
-      language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark', lockScreen: 'Lock screen', lockScreenHelp: 'The app stays vertical when you turn the phone',
+      language: 'Language', cardSize: 'Result card size', dataSource: 'Data source', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
       shareTitle: 'Link for coworkers', shareHelp: 'Send it to a coworker; opening it on their phone sets the data source automatically. The link gives view access to the sheet — share it with the team only.', shareBtn: 'Share link', copied: 'Link copied',
       advanced: 'Advanced', debugging: 'Debugging', boxesToggle: 'Show boxes around detected labels', debugToggle: 'Show what the camera reads', clearData: 'Delete saved data', cleared: 'Saved data deleted',
       importAsk: 'Use the data source from the link you were sent?', importYes: 'Yes, use it', importNo: 'No',
@@ -1623,40 +1609,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
 
   // ---------- layout: aiming box sits between the top bar and the result sheet ----------
-  // ---------- "Lock screen" (on unless switched off): the app stays vertical when the phone is turned ----------
-  // Opened from the home screen the browser really locks the screen. In a browser tab it refuses (allowed only in full
-  // screen), so there the page is turned back by CSS: everything but the camera picture, which the browser already
-  // delivers the right way up for the turned screen. While a text field is in use the page is let go, because the
-  // keyboard follows the phone. Phones only: tablets and computers are left alone.
-  var turned = false, realLock = null;
-  function lockOn() { return localStorage.getItem(LS.lock) !== '0'; }
-  function lockScreen() {
-    try {
-      var so = window.screen && screen.orientation;
-      if (so && so.lock) so.lock(lockOn() ? 'portrait' : 'any').then(function () { realLock = true; }, function () { realLock = false; });
-    } catch (e) { /* not supported */ }
-    keepVertical();
-  }
-  function typing() { var a = document.activeElement; return !!a && a.tagName === 'INPUT' && /^(text|url|search|tel|number)$/.test(a.type); }
-  function keepVertical() {
-    var so = window.screen && screen.orientation, W = window.innerWidth, H = window.innerHeight, c = document.documentElement;
-    turned = !!(lockOn() && so && /^landscape/.test(so.type) && W > H && Math.min(screen.width, screen.height) < 600 &&
-      window.matchMedia('(pointer: coarse)').matches && !typing());
-    var right = turned && so.angle === 270;
-    c.classList.toggle('turned', turned); c.classList.toggle('left', turned && !right); c.classList.toggle('right', right);
-    if (turned) { c.style.setProperty('--pw', H + 'px'); c.style.setProperty('--ph', W + 'px'); }   // the page's own width and height
-    layout();
-  }
   function layout() {
-    var W = window.innerWidth, H = window.innerHeight, pageH = turned ? W : H;
-    var top = $('topbar').offsetTop + $('topbar').offsetHeight + 12;
+    var W = window.innerWidth, H = window.innerHeight;
+    var top = $('topbar').getBoundingClientRect().bottom + 12;
     $('hint').style.top = top + 'px';
     $('debug').style.top = (top + 52) + 'px';
     var ov = $('overlay'), dpr = window.devicePixelRatio || 1;
     if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
     var s = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s')) || 1;
-    var actionsH = $('actions').offsetHeight;
-    $('sheet').style.maxHeight = Math.max(140, Math.min(pageH - actionsH - top - 60, 290 * s, pageH * 0.5)) + 'px';
+    var actionsH = $('actions').getBoundingClientRect().height;
+    $('sheet').style.maxHeight = Math.max(140, Math.min(H - actionsH - top - 60, 290 * s, H * 0.5)) + 'px';
   }
   // thin outline around the label(s) being read; green = a code from it is on the card. Debug setting, off by default.
   function drawOverlay(reading) {
@@ -1946,7 +1908,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       var st = {}; try { st = track.getSettings ? track.getSettings() : {}; } catch (e) { /* ignore */ }
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
-        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], lock: !lockOn() ? 'off' : realLock ? 'screen' : 'page', turned: turned, sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
+        screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
       logCamera(track); BgGrab.cameraStarted();
       batteryNow().then(function (bat) { if (bat) UsageLog.event({ type: 'battery', level: bat.level, charging: bat.charging }); });
     }).catch(function (e) {
@@ -2553,7 +2515,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
     if (!index) $('advancedBox').open = true;                 // no data yet: the sheet link is what they came for
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
-    $('lockToggle').checked = lockOn();
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
     $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
     updateDataChip(); renderScaleDemo(); $('settings').hidden = false;
@@ -2622,7 +2583,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         UsageLog.trim().then(showLogSize);
       });
     };
-    $('lockToggle').onchange = function () { localStorage.setItem(LS.lock, this.checked ? '1' : '0'); lockScreen(); };
     $('boxesToggle').onchange = function () { localStorage.setItem(LS.boxes, this.checked ? '1' : '0'); drawOverlay(null); };
     $('debugToggle').onchange = function () { localStorage.setItem(LS.debug, this.checked ? '1' : '0'); $('debug').hidden = !this.checked; };
     $('btnClear').onclick = function () { if (!window.confirm(t('clearDataConfirm'))) return; localStorage.removeItem(LS.cache); localStorage.removeItem(LS.src); localStorage.removeItem(LS.barcodes); index = null; barcodes = null; dataMeta = null; dataState = 'none'; tracker.clearResults(); renderResult(); updateDataChip(); toast(t('cleared')); $('settings').hidden = true; $('setup').hidden = false; };
@@ -2636,10 +2596,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     $('uploadClose').onclick = function () { uploadCancel = true; $('uploadPage').hidden = true; kick(); };
     $('uploadCancel').onclick = function () { uploadCancel = true; };
     $('camRetry').onclick = function () { startCamera(); };
-    window.addEventListener('resize', keepVertical);
-    if (window.screen && screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', keepVertical);
-    document.addEventListener('focusin', keepVertical); document.addEventListener('focusout', function () { setTimeout(keepVertical, 50); });
-    lockScreen();
+    window.addEventListener('resize', layout);
     setInterval(function () { if (!document.hidden && navigator.onLine && localStorage.getItem(LS.src)) refreshData({ quiet: true, auto: true }).catch(function () {}); }, AUTO_MS);
     window.addEventListener('online', function () { hideBanner(); refreshData({ quiet: true }).catch(function () { showDataBanner(); }); });
     window.addEventListener('offline', showDataBanner);

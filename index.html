@@ -197,17 +197,15 @@ input[type=range]{width:100%;height:40px;accent-color:var(--accent)}
       <div class="seg" id="themeSeg"><button type="button" data-theme="auto" data-i18n="themeAuto"></button><button type="button" data-theme="light" data-i18n="themeLight"></button><button type="button" data-theme="dark" data-i18n="themeDark"></button></div>
     </section>
     <section class="box">
-      <h2 data-i18n="dataSource"></h2>
-      <div id="dataInfo" class="status"></div>
-      <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
-      <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
-      <div class="small" data-i18n="sourceHelp"></div>
-      <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
-      <div id="srcStatus" class="status" role="status"></div>
-    </section>
-    <section class="box">
       <details id="advancedBox">
         <summary><h2 data-i18n="advanced"></h2><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <h3 data-i18n="dataSource"></h3>
+        <div id="dataInfo" class="status"></div>
+        <label class="lbl" for="srcInput" data-i18n="sourceLabel"></label>
+        <input id="srcInput" class="txt ltr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+        <div class="small" data-i18n="sourceHelp"></div>
+        <div class="row"><button id="srcSave" class="btn primary" type="button" data-i18n="saveLoad"></button><button id="btnRefresh" class="btn" type="button" data-i18n="refresh"></button></div>
+        <div id="srcStatus" class="status" role="status"></div>
         <h3 data-i18n="debugging"></h3>
         <label class="row check" style="margin:0"><input id="boxesToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="boxesToggle"></span></label>
         <label class="row check" style="margin:6px 0 0"><input id="debugToggle" type="checkbox" style="width:22px;height:22px"> <span data-i18n="debugToggle"></span></label>
@@ -644,6 +642,32 @@ var Core = (function () {
     return out;
   };
 
+  // ---------- handing a picture to the text reader ----------
+  // tesseract.js turns a canvas into a PNG with canvas.toBlob(). Chrome does that encoding only when the page has idle
+  // time and otherwise waits for fixed timeouts, so when the page stops getting idle time every read waits seconds
+  // (Dec 20 and 22 logs: reads went from ~0.2 s to ~2 s, up to 13 s, small and large pictures alike, while the image
+  // workers stayed at normal speed). The picture is plain grey anyway, so it goes over as raw PGM bytes: no PNG, no
+  // waiting. The text output is the same (22 of 22 real tag pictures, identical TSV).
+  function toPGM(rgba, w, h) {
+    var head = 'P5\n' + w + ' ' + h + '\n255\n', n = w * h, o = head.length, out = new Uint8Array(o + n), i, k;
+    for (i = 0; i < o; i++) out[i] = head.charCodeAt(i);
+    for (i = 0, k = 0; i < n; i++, k += 4) out[o + i] = rgba[k];      // r = g = b
+    return out;
+  }
+  // ---------- slow text reads (log only) ----------
+  // {slow: true, median, reads} once when the reads of the last 20 s (6+, over 10+ s) have a median over 1.2 s, then
+  // {slow: false, median, lastedMs} once when the median is back under 0.6 s; otherwise null.
+  function SlowWatch() { this.reads = []; this.since = null; }
+  SlowWatch.prototype.push = function (ms, now) {
+    this.reads.push({ ms: ms, t: now });
+    while (this.reads.length && now - this.reads[0].t > 20000) this.reads.shift();
+    if (this.reads.length < 6) return null;
+    var a = this.reads.map(function (r) { return r.ms; }).sort(function (x, y) { return x - y; }), m = a[a.length >> 1];
+    if (this.since == null && m > 1200 && now - this.reads[0].t >= 10000) { this.since = now; return { slow: true, median: m, reads: a.length }; }
+    if (this.since != null && m < 600) { var from = this.since; this.since = null; return { slow: false, median: m, lastedMs: now - from }; }
+    return null;
+  };
+
   // ---------- live reading rule (per tracked label) ----------
   // User decision: fast and responsive beats slow and certain ("a quick flash of a wrong code is fine, as long as
   // it shows a correct code eventually"). The big code on the card is the user's check.
@@ -693,11 +717,6 @@ var Core = (function () {
   }
   LiveScheduler.prototype.next = function (boxes) {
     var plan = rotationPlan(boxes, true), angle;
-    if (this.flip != null && this.sticky == null) {             // a sharp nonsense read asked for its upside-down twin
-      angle = this.flip; this.flip = null; this.tried.push(angle);
-      return { angle: angle, planLength: plan.length, flipped: true };
-    }
-    this.flip = null;
     if (this.sticky != null) {
       var st = this.sticky, bestD = 13;                     // follow small tilt changes of the hand
       angle = st;
@@ -712,26 +731,24 @@ var Core = (function () {
     }
     return { angle: angle, planLength: plan.length };
   };
-  // Upside-down tags: a read of a found label that gives no code but looks like upside-down text is often the code
-  // upside down (real logs: "959LL 0CE S66VZ" at 271 deg, then JZ4995 at 90 deg). Then the very next frame tries the
-  // opposite angle, instead of waiting for the upside-down tries at the end of the plan. At most once per 1 s per
-  // label; never while an angle is working (sticky). Returns the angle it will try, or null.
-  // looksUpsideDown: 6+ letters/digits with a chunk of 3+ characters holding 2+ digits - upside-down prices and codes
-  // still read as digits ("2 088 08 S094", "S088Z 086E 82094M"), fabric and blur rarely do. On four real sessions
-  // this caught 7 of 10 upside-down cases and asked for a flip on ~10% of frames.
-  // Not when the read already holds a near-miss code the right way up - two letters then mostly digits, like
-  // "KF6G72" (KF6072), "KH072", "KQ8469" (KQ6469): flipping those turned away from the angle that was nearly working.
+  // Upside-down tags: a read of a found label that gives no code but looks like a price sticker upside down ("L 06692
+  // LYSS" = JM5541 + 269.90) is turned and read again at once, in the same picture. (Until 1.4.0.5 the next picture was
+  // turned, at most once per second; by then the label had often moved on or another one was picked.)
+  // The rule was checked on 2,078 real reads whose picture was read again turned by 180 degrees: it catches 87 of the
+  // 97 upside-down labels and asks for a second read of 12% of the others (before: 83 and 21%).
   function looksUpsideDown(text) {
-    var t = String(text || '').toUpperCase(), words = t.split(/\s+/);
-    if (t.replace(/[^A-Z0-9]/g, '').length < 6) return false;
-    if (words.some(function (w) { return /^[A-Z]{2}[A-Z0-9]{3,6}$/.test(w) && (w.match(/\d/g) || []).length >= 3; })) return false;
-    return words.some(function (w) { return w.length >= 3 && (w.match(/\d/g) || []).length >= 2; });
+    var t = String(text || '').toUpperCase(), words = t.split(/\s+/).filter(Boolean), all = t.replace(/[^A-Z0-9]/g, '');
+    function digits(w) { return (w.match(/\d/g) || []).length; }
+    function any(re, min) { return words.some(function (w) { return re.test(w) && digits(w) >= min; }); }
+    if (all.length < 6) return false;
+    // the right way up already: a near-miss code ("KF6G72", "KQ8469") or a price ("26990", "31980")
+    if (any(/^[A-Z]{2}[A-Z0-9]{3,6}$/, 3) || any(/^[1-9]\d{2}[089]0$/, 5)) return false;
+    // many tiny scattered pieces: fabric, blur
+    if (words.length > 6 && words.filter(function (w) { return w.length <= 2; }).length >= 0.6 * words.length) return false;
+    return any(/^[0-9A-Z]{4,8}[A-Z]M$/, 0) && any(/[0-9LO]/, 0) ||      // K... upside down ends in ...M: "LOLPSM" = KS4101
+      any(/^[0O][0-9A-Z]/, 1) && any(/^.{3,}$/, 1) ||                   // prices end in 90 / 80: upside down they start with 0
+      any(/^.{3,}$/, 2);
   }
-  LiveScheduler.prototype.flipNext = function (angle, now) {
-    if (this.sticky != null || now - (this.flipAt || -1e9) < 1000) return null;
-    this.flipAt = now; this.flip = ((angle + 180) % 360 + 360) % 360;
-    return this.flip;
-  };
   // How to cut and threshold the next frame. Views alternate so that a misread under one setting gets
   // another chance: zoom 1 = the whole region, zoom > 1 = its centre enlarged (small sewn labels).
   LiveScheduler.prototype.nextView = function () { return this.views[this.f++ % this.views.length]; };
@@ -792,7 +809,7 @@ var Core = (function () {
   }
   function RegionTracker(opts) {
     opts = opts || {};
-    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0;
+    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0;
     this.aspect = opts.aspect || 0.5;                       // visible picture width / height
     this.center = this.makeTrack(this.centerBox(), 'center');
     this.barcode = this.makeTrack({ x: 0.5, y: 0.5, w: 0, h: 0 }, 'barcode');   // barcode reads of the whole picture
@@ -830,25 +847,66 @@ var Core = (function () {
     if (this.tracks.length > 8) { this.tracks.sort(function (a, b) { return b.score - a.score; }); this.tracks.length = 8; }
     return this.tracks;
   };
-  // which region to read this frame: best mix of text-likeness, closeness to the centre and time since last read.
-  // The centre (with zoomed views) is read when nothing is found, and every 6th frame while no
-  // region has produced anything code-like (small sewn labels that the search misses). (Beta: was every 4th; the
-  // middle found about half as many codes per read as found labels, at ~1.5x the time per frame.)
+  // How much a label looks like the one with the code on it, 0..1, from its shape. Measured on 13,000 live reads (Dec
+  // 14-23 logs): the length of a label in letter heights tells most. 11-13 letters: 1 read in 10 gave a code; under 9:
+  // 1 in 800 (logos, creases, bits of print), and those were 45% of all label reads. Letter height matters less:
+  // best at 2-4% of the picture's width.
+  var FIT_LEN = [[7, 0.02], [8.5, 0.05], [9.5, 0.18], [10.5, 0.45], [11.3, 1], [13, 1], [14.5, 0.7], [16, 0.35], [18, 0.15]];
+  var FIT_SIZE = [[0.016, 0.15], [0.02, 0.4], [0.026, 0.9], [0.029, 1], [0.04, 1], [0.05, 0.5], [0.065, 0.3], [0.08, 0.15]];
+  function along(tab, v) {
+    if (v <= tab[0][0]) return tab[0][1];
+    for (var i = 1; i < tab.length; i++) if (v <= tab[i][0]) { var a = tab[i - 1], b = tab[i]; return a[1] + (b[1] - a[1]) * (v - a[0]) / (b[0] - a[0]); }
+    return tab[tab.length - 1][1];
+  }
+  function labelLetters(b, aspect) { return b.size ? Math.max(b.w, b.h / (aspect || 0.5)) / b.size : null; }
+  function codeFit(b, aspect) { var n = labelLetters(b, aspect); return n == null ? 1 : along(FIT_LEN, n) * along(FIT_SIZE, b.size); }
+  // too short for a code line; big letters are let through (a tag held close can have its code line cut off)
+  function tooShort(b, aspect) { var n = labelLetters(b, aspect); return n != null && n < 9 && b.size < 0.05; }
+  // Which label to read in this picture, or null = read nothing, just look at the next picture.
+  //  - no label found in THIS picture: 5,151 such reads (of the middle, or of where a label was one picture ago) gave no
+  //    code at all and took 42% of the scanning time -> only look; one read of the middle every 12 pictures, to be safe
+  //  - only labels too short for a code: read every 3rd picture (every 3rd of those reads is the middle)
+  //  - else the best mix of code-likeness, text-likeness, closeness to the centre and time since the last read; every
+  //    6th read is the middle while nothing code-like was read (small sewn labels that the search misses)
   RegionTracker.prototype.pick = function () {
-    var self = this, live = this.tracks.filter(function (t) { return self.frame - t.seen <= 1; });
-    this.picks++;
-    var anyCands = this.tracks.some(function (t) { return self.frame - t.candAt < 8; });
-    if (!live.length || (!anyCands && this.picks % 6 === 0)) return this.center;
+    var self = this, live = this.tracks.filter(function (t) { return t.seen === self.frame; });
+    var recent = function (t) { return self.frame - t.candAt < 8; };
+    if (!live.length) { this.weak = 0; return ++this.empty % 12 ? null : this.center; }
+    this.empty = 0;
+    var good = live.filter(function (t) { return recent(t) || !tooShort(t.box, self.aspect); });
+    if (!good.length) { if (++this.weak % 3) return null; if (this.weak % 9 === 0) return this.center; good = live; }
+    else { this.weak = 0; this.picks++; if (!this.tracks.some(recent) && this.picks % 6 === 0) return this.center; }
     var best = null, bestP = -1;
-    live.forEach(function (t) {
+    good.forEach(function (t) {
       var confirmed = self.results.some(function (r) { return (r.trackId === t.id || t.lastCodes.indexOf(r.code) >= 0) && self.frame - r.frameSeen < 2; });
-      var p = Math.min(t.score, 40) / (0.3 + centreDist(t.box)) * (1 + Math.min(12, self.frame - t.lastOcr)) * (confirmed ? 0.15 : 1) * (self.frame - t.candAt < 6 ? 2 : 1);
+      var waited = t.lastOcr < 0 ? 6 : Math.min(12, self.frame - t.lastOcr);   // a new label doesn't push a better one aside
+      var p = codeFit(t.box, self.aspect) * Math.min(t.score, 40) / (0.3 + centreDist(t.box)) * (1 + waited) * (confirmed ? 0.15 : 1) * (self.frame - t.candAt < 6 ? 2 : 1);
       if (p > bestP) { bestP = p; best = t; }
     });
     return best;
   };
   // feed one OCR read of `track`; returns true when the list of shown results changed
+  // A text read that is not in the table and differs in one character from a code a barcode just gave is almost always
+  // that code misread (Dec 23: barcode KF6078, text "KF8078" -> a second, wrong "not in table" entry). It is held back,
+  // and shown only when it is read a second time; one already on the card goes when the barcode is read.
+  function oneOff(a, b) { if (a.length !== b.length) return false; for (var i = 0, d = 0; i < a.length; i++) if (a[i] !== b[i]) d++; return d === 1; }
+  RegionTracker.prototype.dropMisreads = function (track, cands, now) {
+    var self = this;
+    if (track.kind === 'barcode') {
+      var c = cands[0];
+      if (c && c.inSheet) this.results = this.results.filter(function (r) { return r.found || r.ean || !oneOff(r.code, c.code); });
+      return cands;
+    }
+    return cands.filter(function (c) {
+      if (c.cls !== 'unknown' || c.ean) return true;
+      if (!self.results.some(function (r) { return r.ean && r.found && now - r.seenAt < 5000 && oneOff(r.code, c.code); })) return true;
+      var again = self.held && self.held.code === c.code && now - self.held.t < 5000;
+      self.held = { code: c.code, t: now };
+      return again;
+    });
+  };
   RegionTracker.prototype.report = function (track, angle, cands, lines, now) {
+    cands = this.dropMisreads(track, cands, now);
     track.lastOcr = this.frame;
     track.lastCodes = cands.filter(function (c) { return c.cls !== 'fuzzy'; }).map(function (c) { return c.code; });
     track.sched.report(angle, cands, lines);
@@ -900,7 +958,7 @@ var Core = (function () {
     return this.results.slice().sort(function (a, b) { return centreDist({ x: a.cx, y: a.cy, w: 0, h: 0 }) - centreDist({ x: b.cx, y: b.cy, w: 0, h: 0 }); });
   };
   RegionTracker.prototype.clearResults = function () {
-    this.results = [];
+    this.results = []; this.held = null;
     this.tracks.concat([this.center, this.barcode]).forEach(function (t) { t.filter.reset(); });
   };
 
@@ -1172,7 +1230,7 @@ var Core = (function () {
   // estimate put the text in the right direction (upright/upside-down vs sideways) 80 of 80 times, as they were and
   // turned 90 degrees. So: each estimated angle straight followed by its upside-down twin (same direction), and only
   // then the other direction (0, 90, 270, 180) for when there is no estimate or it is wrong. Upside-down text that reads as
-  // nonsense also triggers the twin straight away (flipNext). Uploads keep the old order (photos can be any way round).
+  // upside-down looking text also has the twin read straight away. Uploads keep the old order (photos can be any way round).
   function rotationPlan(boxes, flipLast) {
     var plan = [];
     function add(a) {
@@ -1221,10 +1279,10 @@ var Core = (function () {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
     barcodeUrl: barcodeUrl, barcodeKey: barcodeKey, buildBarcodeIndex: buildBarcodeIndex,
-    extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
+    codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
-    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown
+    estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch, toPGM: toPGM
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -1233,7 +1291,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.3.9';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.0';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -1607,6 +1665,62 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     });
     return ocrPromise;
   }
+  var slowWatch = new Core.SlowWatch(), bcTimes = [];
+  function batteryNow() {
+    try { return navigator.getBattery ? navigator.getBattery().then(function (b) { return { level: Math.round(b.level * 100), charging: b.charging }; }, function () { return null; }) : Promise.resolve(null); }
+    catch (e) { return Promise.resolve(null); }
+  }
+  function recentBarcodeMs() {
+    var now = Date.now(); bcTimes = bcTimes.filter(function (x) { return now - x.t < 20000; });
+    if (!bcTimes.length) return null;
+    var a = bcTimes.map(function (x) { return x.ms; }).sort(function (x, y) { return x - y; }); return a[a.length >> 1];
+  }
+  // ---------- page watch (log only): why does the page stop getting idle time? ----------
+  // Every 30 s while scanning, one 'page' entry: what the page did since the last one (work: main-thread ms per part of
+  // the app; long: tasks over 50 ms, with the script or layout behind the longest) and a few direct probes, one after
+  // the other: timerLagMs (a 0 ms timer: is the page blocked?), idleMs + idleLeftMs (how long until Chrome gives the
+  // page idle time, and how much; null = none within 3 s), pngMs (a tiny toBlob: the wait text reads used to have),
+  // fps (screen updates over 0.5 s; last, because asking for them could itself use up idle time). A probe also runs
+  // at once when reads turn slow. Nothing here changes scanning.
+  var PageWatch = (function () {
+    var work = {}, long = { n: 0, ms: 0, worst: null }, since = performance.now(), running = false, reads = 0, bcs = {}, back = {}, pressure = null, vq = null;
+    var small = document.createElement('canvas'); small.width = small.height = 32; small.getContext('2d').fillRect(4, 4, 9, 9);
+    function observe(type, fn) { try { new PerformanceObserver(function (l) { l.getEntries().forEach(fn); }).observe({ type: type }); return true; } catch (e) { return false; } }
+    function note(ms, by) { long.n++; long.ms += ms; if (!long.worst || ms > long.worst.ms) long.worst = { ms: Math.round(ms), by: by }; }
+    var types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
+    if (types.indexOf('long-animation-frame') >= 0) observe('long-animation-frame', function (e) {
+      var top = (e.scripts || []).slice().sort(function (a, b) { return b.duration - a.duration; })[0];
+      note(e.duration, (top ? (top.sourceFunctionName || top.invoker || 'script') + ' ' + Math.round(top.duration) + 'ms' : 'no script') +
+        ', layout+paint ' + (e.renderStart ? Math.round(e.startTime + e.duration - e.renderStart) : 0) + 'ms');
+    }); else if (types.indexOf('longtask') >= 0) observe('longtask', function (e) { note(e.duration, 'task'); });
+    try { if (window.PressureObserver) new PressureObserver(function (r) { pressure = r[r.length - 1].state; }).observe('cpu', { sampleInterval: 10000 }).catch(function () {}); } catch (e) { /* not supported */ }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function timed(fn) { var t = performance.now(); return fn().then(function () { return Math.round(performance.now() - t); }); }
+    function probe(why) {
+      if (running) return; running = true;
+      var o = { type: 'page', why: why, spanMs: Math.round(performance.now() - since), openMin: Math.round(performance.now() / 60000), reads: reads, barcodeTries: bcs, background: back, barcodeMs: recentBarcodeMs(), work: {}, long: { n: long.n, ms: Math.round(long.ms), worst: long.worst } };
+      Object.keys(work).forEach(function (k) { o.work[k] = [work[k].n, Math.round(work[k].ms)]; });
+      if (pressure) o.cpuPressure = pressure;
+      try { if (performance.memory) o.heapMB = Math.round(performance.memory.usedJSHeapSize / 1048576); } catch (e) { /* not supported */ }
+      try { var q = $('video').getVideoPlaybackQuality(); if (vq && q.totalVideoFrames >= vq.total) { o.videoFrames = q.totalVideoFrames - vq.total; o.videoDropped = q.droppedVideoFrames - vq.dropped; } vq = { total: q.totalVideoFrames, dropped: q.droppedVideoFrames }; } catch (e) { /* not supported */ }
+      work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = {}; back = {};
+      timed(function () { return wait(0); }).then(function (ms) {
+        o.timerLagMs = ms;
+        if (!window.requestIdleCallback) return;
+        return new Promise(function (r) { var t = performance.now(); requestIdleCallback(function (d) { o.idleMs = d.didTimeout ? null : Math.round(performance.now() - t); o.idleLeftMs = Math.round(d.timeRemaining()); r(); }, { timeout: 3000 }); });
+      }).then(function () { return timed(function () { return new Promise(function (r) { small.toBlob(r); }); }); }).then(function (ms) {
+        o.pngMs = ms;
+        return new Promise(function (r) { var n = 0, t = performance.now(); setTimeout(r, 1500); (function f() { n++; var d = performance.now() - t; if (d < 500) requestAnimationFrame(f); else { o.fps = Math.round((n - 1) * 1000 / d); r(); } })(); });
+      }).then(batteryNow).then(function (b) { if (b) o.battery = b.level; if (!document.hidden) UsageLog.event(o); running = false; }, function () { running = false; });
+    }
+    setInterval(function () { if (scanning && !document.hidden && !overlayOpen()) probe('30s'); else { work = {}; long = { n: 0, ms: 0, worst: null }; since = performance.now(); reads = 0; bcs = {}; back = {}; vq = null; } }, 30000);
+    return {
+      work: function (name, t0) { var w = work[name] || (work[name] = { n: 0, ms: 0 }); w.n++; w.ms += performance.now() - t0; },
+      read: function () { reads++; }, probe: probe,
+      barcode: function (way, hit) { var b = bcs[way] || (bcs[way] = [0, 0]); b[0]++; if (hit) b[1]++; },                       // [tries, tries that saw a barcode]
+      background: function (what, ms) { var b = back[what] || (back[what] = [0, 0]); b[0]++; b[1] = Math.round(b[1] + (ms || 0)); }   // [copies, ms] in workers
+    };
+  })();
   // one OCR job at a time (live frames and uploads share the worker)
   var ocrBusy = false;
   function ocrResult(r) {
@@ -1615,21 +1729,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     return { lines: lines && lines.length ? lines : (d.text || ''), text: d.text || '' };
   }
   function recognize(canvas) {
-    ocrBusy = true;
-    return ocr.recognize(canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
+    ocrBusy = true;                                          // canvas.__pgm: see Core.toPGM (never let it encode a PNG)
+    return ocr.recognize(canvas.__pgm || canvas, {}, { text: true, tsv: true }).then(function (r) { ocrBusy = false; return ocrResult(r); },
       function (e) { ocrBusy = false; throw e; });
   }
   // ---------- image preparation in a Web Worker built from the Core block (keeps the UI smooth) ----------
   var prep = null, prepSeq = 0, prepWaiting = {};
   function makePrepWorker() {
-    var src = $('core').textContent + '\n' + 'var last=null,prevThumb=null;onmessage=function(ev){var m=ev.data,r;try{' +
+    // grab ops: the camera picture arrives as a VideoFrame and is copied to memory HERE (that copy takes ~65 ms on a
+    // phone and used to block the page 2-3 times per read). full = the visible picture, kept for the crop that follows.
+    var src = $('core').textContent + '\n' + 'var last=null,lastId=0,prevThumb=null,full=null,fullC,small,smallC,cut,cutC;' +
+      'function cv(w,h){var c=new OffscreenCanvas(w,h);return c;}' +
+      'function take(m){var t=performance.now(),V=m.V,W=Math.round(V.w),H=Math.round(V.h);try{if(!full){full=cv(W,H);fullC=full.getContext("2d",{willReadFrequently:true});small=cv(1,1);smallC=small.getContext("2d",{willReadFrequently:true});cut=cv(1,1);cutC=cut.getContext("2d",{willReadFrequently:true});}' +
+      'if(full.width!==W||full.height!==H){full.width=W;full.height=H;}fullC.drawImage(m.frame,V.x,V.y,V.w,V.h,0,0,W,H);}finally{m.frame.close();}' +
+      'small.width=m.dw;small.height=m.dh;smallC.drawImage(full,0,0,m.dw,m.dh);var d=smallC.getImageData(0,0,m.dw,m.dh);return {img:{data:d.data,width:m.dw,height:m.dh},ms:performance.now()-t};}' +
+      'onmessage=function(ev){var m=ev.data,r;try{var g=null;' +
+      'if(m.op==="probe"){g=take(m);r={thumb:Core.thumb(g.img),ms:g.ms};postMessage({id:m.id,r:r});return;}' +
+      'if(m.op==="grabDetect"){g=take(m);m.op="detect";m.img=g.img;}' +
+      'if(m.op==="grabPre"){var t1=performance.now();cut.width=m.ow;cut.height=m.oh;cutC.imageSmoothingQuality="high";cutC.drawImage(full,m.x,m.y,m.w,m.h,0,0,m.ow,m.oh);var cd=cutC.getImageData(0,0,m.ow,m.oh);m.op="pre";m.img={data:cd.data,width:m.ow,height:m.oh};g={ms:performance.now()-t1};}' +
       'if(m.op==="detect"){var th=Core.thumb(m.img),df=Core.thumbDiff(th,prevThumb);if(df<=4){r={same:true,diff:df};}else{prevThumb=th;r={regions:Core.detectRegions(m.img),diff:df};}}' +
       'else if(m.op==="regions"){r={regions:Core.detectRegions(m.img)};}' +
-      'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);r={skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
-      'else{var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
+      'else if(m.op==="pre"){last=Core.preprocess(m.img,m.opt);lastId=m.id;r={pic:m.id,skipped:!!last.skipped,sharpness:last.sharpness,boxes:last.boxes||[]};}' +
+      'else{if(m.pic&&m.pic!==lastId)throw new Error("another picture came in between");var p=Core.prepareRotation(last,m.angle),n=p.width*p.height,rgba=new Uint8ClampedArray(n*4);' +
       'for(var i=0,j=0;i<n;i++,j+=4){var v=p.data[i];rgba[j]=rgba[j+1]=rgba[j+2]=v;rgba[j+3]=255;}' +
       'r={width:p.width,height:p.height,rgba:rgba};postMessage({id:m.id,r:r},[rgba.buffer]);return;}' +
-      'postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
+      'if(g)r.grabMs=g.ms;postMessage({id:m.id,r:r});}catch(e){postMessage({id:m.id,err:String(e&&e.message||e)});}};';
     var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     var w = new Worker(url);
     w.onmessage = function (ev) { var cb = prepWaiting[ev.data.id]; delete prepWaiting[ev.data.id]; if (cb) cb(ev.data); };
@@ -1639,11 +1763,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     };
     return w;
   }
-  function prepCall(msg, transfer) {
+  function prepCall(msg, transfer, limitMs) {
     return new Promise(function (res, rej) {
       if (!prep) prep = makePrepWorker();
-      var id = ++prepSeq; msg.id = id;
-      prepWaiting[id] = function (d) { if (d.err) rej(new Error(d.err)); else res(d.r); };
+      var id = ++prepSeq, w = prep; msg.id = id;
+      var timer = limitMs && setTimeout(function () { if (prepWaiting[id] && prep === w) w.onerror(); }, limitMs);   // stuck: same as crashed
+      prepWaiting[id] = function (d) { clearTimeout(timer); if (d.err) rej(new Error(d.err)); else res(d.r); };
       prep.postMessage(msg, transfer || []);
     });
   }
@@ -1651,8 +1776,99 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function toCanvas(r) {
     ocrCanvas.width = r.width; ocrCanvas.height = r.height;
     ocrCanvas.getContext('2d').putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
+    ocrCanvas.__pgm = Core.toPGM(r.rgba, r.width, r.height);
     return ocrCanvas;
   }
+
+  // ---------- copying the camera picture in the background ----------
+  // Copying a camera picture to memory took ~65 ms of page time whatever the size, 10 times a second: the page was busy
+  // two thirds of the time (Dec 22 page log). Now the page only takes a VideoFrame (a reference, no copy) and a worker
+  // does the copying: one copy per read for the image worker (label search + crop share it), and a worker of its own for
+  // barcodes. Safety: after every camera start the old way is used until a background picture was compared with the
+  // page's own copy of the same moment (same size, same way up), and again when the phone is turned. Any error or no
+  // answer in 4 s goes back to the old way; after 3 of them (barcodes: 2) for good, until the app is reloaded. Every 10th barcode try stays on the old way, as a safety net and to compare.
+  var BgGrab = (function () {
+    var state = 'test', why = '', testing = false, nextTest = 0, tests = 0, bw = null, bwState = 'none', seq = 0, waiting = {}, tries = 0, fails = 0, bwFails = 0, turnedSeen = 0, proven = '';
+    function can() { return !!(window.VideoFrame && window.OffscreenCanvas && window.Worker); }
+    function log(o) { o.type = 'grab'; UsageLog.event(o); }
+    function off(reason) { if (state === 'off') return; state = 'off'; why = String(reason).slice(0, 120); log({ state: 'off', why: why, tests: tests }); }
+    function failed(reason) {
+      if (state === 'off') return;
+      if (++fails >= 3) { off(reason); return; }
+      log({ state: 'retry', why: String(reason).slice(0, 120) }); state = 'test'; nextTest = Date.now() + 1000;
+    }
+    function shape(video) { return video.videoWidth + 'x' + video.videoHeight + '@' + (window.screen && screen.orientation ? screen.orientation.angle : ''); }
+    function frame(video) {                                // null = not possible right now
+      try {
+        var f = new VideoFrame(video);
+        if (f.displayWidth !== video.videoWidth || f.displayHeight !== video.videoHeight) { var d = f.displayWidth + 'x' + f.displayHeight; f.close(); failed('size ' + d + ' instead of ' + video.videoWidth + 'x' + video.videoHeight); return null; }
+        return f;
+      } catch (e) { failed('no frame: ' + (e && e.message || e)); return null; }
+    }
+    // The frame for a check must be taken BEFORE the page makes its own copy: that copy blocks the page ~65 ms on a phone,
+    // and a frame taken after it shows a later moment. In 1.3.10.3 that made every check fail while the phone moved.
+    function testFrame(video) {
+      if (state !== 'test' || testing || Date.now() < nextTest) return null;
+      if (!can()) { off('not supported'); return null; }
+      return frame(video);
+    }
+    // f: from testFrame; img: the page's own small copy, made right after it
+    function test(f, video, V, dw, dh, img) {
+      var mine = Core.thumb(img), now = shape(video), W = 24, H = 32; testing = true; tests++;
+      function turned(fx, fy) { return mine.map(function (_, i) { var x = i % W, y = (i - x) / W; return mine[(fy ? H - 1 - y : y) * W + (fx ? W - 1 - x : x)]; }); }
+      prepCall({ op: 'probe', frame: f, V: { x: V.x, y: V.y, w: V.w, h: V.h }, dw: dw, dh: dh }, [f], 4000).then(function (r) {
+        testing = false; if (state !== 'test') return;
+        var d = [mine, turned(true, true), turned(true, false), turned(false, true)].map(function (m) { return Math.round(Core.thumbDiff(m, r.thumb) * 10) / 10; });
+        var wrong = Math.min(d[1], d[2], d[3]), o = { diff: d[0], turned: d[1], mirrored: d[2], flipped: d[3], copyMs: Math.round(r.ms), tests: tests };
+        if (d[0] <= 12 && wrong >= 3 * Math.max(d[0], 2)) { state = 'on'; proven = now; o.state = 'on'; log(o); return; }
+        if (wrong <= 12 && d[0] >= 3 * Math.max(wrong, 2) && ++turnedSeen >= 3) { log(o); off('picture turned'); return; }
+        nextTest = Date.now() + (tests < 20 ? 500 : 2000);   // plain or unclear picture: keep trying, never give up over it
+        if (tests === 5 || tests === 20) { o.state = 'unproven'; log(o); }
+      }, function (e) { testing = false; failed(e && e.message || e); });
+    }
+    // barcodes: the phone's own detector inside a worker
+    function startBarcodes() {
+      bwState = 'starting';
+      var src = 'var c=new OffscreenCanvas(1,1),x=c.getContext("2d",{willReadFrequently:true}),d=null;onmessage=function(ev){var m=ev.data;' +
+        'if(m.formats){Promise.resolve().then(function(){return BarcodeDetector.getSupportedFormats();}).then(function(f){if(f.indexOf("ean_13")<0)throw new Error("no ean_13");d=new BarcodeDetector({formats:m.formats.filter(function(k){return f.indexOf(k)>=0;})});postMessage({ready:true});}).catch(function(e){postMessage({ready:false,err:String(e&&e.message||e)});});return;}' +
+        'var t=performance.now(),g;try{c.width=m.w;c.height=m.h;x.drawImage(m.frame,m.V.x,m.V.y,m.V.w,m.V.h,0,0,m.w,m.h);m.frame.close();g=performance.now()-t;}catch(e){try{m.frame.close();}catch(e2){}postMessage({id:m.id,err:String(e&&e.message||e)});return;}' +
+        'd.detect(c).then(function(l){postMessage({id:m.id,grabMs:g,list:l.map(function(b){var q=b.boundingBox;return {rawValue:b.rawValue,boundingBox:{x:q.x,y:q.y,width:q.width,height:q.height}};})});},function(e){postMessage({id:m.id,err:String(e&&e.message||e)});});};';
+      try {
+        bw = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        bw.onmessage = function (ev) {
+          var m = ev.data; if ('ready' in m) { bwState = m.ready ? 'on' : 'off'; log({ barcodes: bwState, why: m.err }); if (!m.ready) { bw.terminate(); bw = null; } return; }
+          var w = waiting[m.id]; delete waiting[m.id]; if (w) w(m);
+        };
+        bw.onerror = function (e) { stopBarcodes('worker error: ' + (e.message || '')); };
+        bw.postMessage({ formats: BD_FORMATS });
+      } catch (e) { stopBarcodes(e && e.message || e); }
+    }
+    function stopBarcodes(reason) {
+      if (bwState === 'off') return;                        // one more chance: a page left in the background can miss an answer
+      bwState = ++bwFails >= 2 ? 'off' : 'none'; log({ barcodes: bwState === 'off' ? 'off' : 'retry', why: String(reason).slice(0, 120) });
+      if (bw) { bw.terminate(); bw = null; }
+      var w = waiting; waiting = {}; Object.keys(w).forEach(function (id) { w[id]({ err: 'stopped' }); });
+    }
+    function ready(video) { if (state === 'on' && proven !== shape(video)) { state = 'test'; tests = 0; nextTest = 0; } return state === 'on'; }
+    return {
+      cameraStarted: function () { if (state === 'on') state = 'test'; tests = 0; nextTest = 0; fails = 0; bwFails = 0; turnedSeen = 0; },
+      testFrame: testFrame, test: test, failed: failed,
+      frame: function (video) { return ready(video) ? frame(video) : null; },
+      // a frame for the barcode worker, or null = read this one the old way
+      barcodeFrame: function (video) {
+        if (bdKind !== 'native' || !ready(video)) return null;
+        if (bwState === 'none') startBarcodes();
+        return bwState === 'on' && ++tries % 10 ? frame(video) : null;
+      },
+      detect: function (f, V, w, h) {
+        return new Promise(function (res, rej) {
+          var id = ++seq, timer = setTimeout(function () { stopBarcodes('no answer in 4 s'); }, 4000);
+          waiting[id] = function (m) { clearTimeout(timer); if (m.err) { if (m.err !== 'stopped') stopBarcodes(m.err); rej(new Error(m.err)); } else res(m); };
+          bw.postMessage({ id: id, frame: f, V: { x: V.x, y: V.y, w: V.w, h: V.h }, w: w, h: h }, [f]);
+        });
+      }
+    };
+  })();
 
   // ---------- camera + live loop ----------
   var lastCamError = null, stream = null, track = null, camErrorKind = null, scanning = false, loopTimer = null;
@@ -1693,7 +1909,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       UsageLog.session({ version: VERSION_LABEL, ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null,
         camera: { width: st.width || $('video').videoWidth, height: st.height || $('video').videoHeight, fps: st.frameRate || null },
         screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], sheet: index ? { codes: index.codeCount, locations: index.locationCount } : null });
-      logCamera(track);
+      logCamera(track); BgGrab.cameraStarted();
+      batteryNow().then(function (bat) { if (bat) UsageLog.event({ type: 'battery', level: bat.level, charging: bat.charging }); });
     }).catch(function (e) {
       var n = e && e.name; lastCamError = n;
       showCamError(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'error');
@@ -1754,6 +1971,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var w = W / sc, h = H / sc;
     return { x: (vw - w) / 2, y: (vh - h) / 2, w: w, h: h };
   }
+  var looks = { n: 0, ms: 0 };                               // pictures looked at without reading since the last log entry
   // One frame: look for labels on a small copy of the visible picture, pick one region, read it at full resolution.
   function tick() {
     if (frameInFlight) return;                 // exactly one scan loop: the frame in flight schedules the next tick
@@ -1765,14 +1983,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var video = $('video');
     tracker.setAspect(V.w / V.h);
     var dw = DET_W, dh = Math.round(DET_W * V.h / V.w);
-    det.width = dw; det.height = dh;
-    detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
-    var dimg = detCtx.getImageData(0, 0, dw, dh);
-    var track, view, angle, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
+    var w0 = performance.now();
+    var vf = BgGrab.frame(video), dimg = null;               // background copy when it has proven itself, else copy here
+    if (vf) PageWatch.work('takeFrame', w0);
+    else {
+      var pf = BgGrab.testFrame(video);
+      det.width = dw; det.height = dh;
+      detCtx.drawImage(video, V.x, V.y, V.w, V.h, 0, 0, dw, dh);
+      dimg = detCtx.getImageData(0, 0, dw, dh);
+      if (pf) BgGrab.test(pf, video, V, dw, dh, dimg);
+      PageWatch.work('grabFind', w0);
+    }
+    var track, view, look = false, angle, pic, t0 = performance.now(), tm = {}, fl = { t: Date.now() }, ocrCanvas2 = null;
     frameInFlight = true;
-    prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer])
+    if (vf) fl.bg = true;
+    var bgFailed = function (e) { BgGrab.failed(e && e.message || e); throw e; };
+    (vf ? prepCall({ op: 'grabDetect', frame: vf, V: { x: V.x, y: V.y, w: V.w, h: V.h }, dw: dw, dh: dh }, [vf], 4000).catch(bgFailed)
+      : prepCall({ op: 'detect', img: { data: dimg.data, width: dw, height: dh } }, [dimg.data.buffer]))
       .then(function (d) {
-        tm.search = performance.now() - t0;
+        tm.search = performance.now() - t0; if (vf) { tm.grab = d.grabMs; PageWatch.background('read', d.grabMs); }
         tracker.update(d.same ? null : d.regions);
         fl.regions = d.same ? 'same' : d.regions.length;
         fl.diff = d.diff == null ? null : Math.round(d.diff);
@@ -1782,66 +2011,101 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (vw.moving || labelNow) lastLiveAt = Date.now();
         if (vw.settled) fl.newView = true;
         fl.thr = [vw.move, vw.settle];                           // this phone's current moving / settled levels
-        track = tracker.pick(); view = track.sched.nextView();
+        track = tracker.pick();
+        look = !track;                                           // nothing worth reading: only measure sharpness (for the "too close" hint)
+        if (look) { track = tracker.center; view = track.sched.views[0]; } else view = track.sched.nextView();
+        if (!look) fl.labels = tracker.tracks.filter(function (t) { return t.seen === tracker.frame; }).map(function (t) {   // for judging the choice later
+          return [t.id, Math.round(10 * (Core.labelLetters(t.box, V.w / V.h) || 0)) / 10, Math.round((t.box.size || 0) * 1000), Math.round(t.score), Math.round((t.box.x + t.box.w / 2) * 100), Math.round((t.box.y + t.box.h / 2) * 100)]; });
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
         var zw = w / view.zoom, zh = h / view.zoom; x += (w - zw) / 2; y += (h - zh) / 2;
         var s = Core.cropScale(track.kind === 'center' ? null : b, zw, zh, V.w, outSide), ow = Math.max(16, Math.round(zw * s)), oh = Math.max(16, Math.round(zh * s));
-        grab.width = ow; grab.height = oh;
-        grabCtx.imageSmoothingQuality = 'high';
-        grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);      // full-resolution crop of that region
-        var img = grabCtx.getImageData(0, 0, ow, oh);
+        var w1 = performance.now(), img = null;
+        if (!vf) {
+          grab.width = ow; grab.height = oh;
+          grabCtx.imageSmoothingQuality = 'high';
+          grabCtx.drawImage(video, x, y, zw, zh, 0, 0, ow, oh);    // full-resolution crop of that region
+          img = grabCtx.getImageData(0, 0, ow, oh);
+          PageWatch.work('grabCrop', w1);
+        }
         fl.region = track.kind === 'center' ? 'center' : track.id; fl.crop = [Math.round(zw), Math.round(zh)]; fl.ocrSize = [ow, oh];
         fl.view = view.mode + view.offset + (view.flat ? 'f' : '') + 'x' + view.zoom;
         tm.p0 = performance.now();
-        drawOverlay(track);
-        return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: track.sched.minSharpness(view) } }, [img.data.buffer]);
+        drawOverlay(look ? null : track);
+        var opt = { mode: view.mode, offset: view.offset, flat: view.flat, minSharpness: look ? 1e12 : track.sched.minSharpness(view) };   // 1e12: stops after measuring
+        if (vf) { var sx = Math.round(V.w) / V.w, sy = Math.round(V.h) / V.h;   // same picture the label was found in, still in the worker
+          return prepCall({ op: 'grabPre', x: (x - V.x) * sx, y: (y - V.y) * sy, w: zw * sx, h: zh * sy, ow: ow, oh: oh, opt: opt }, null, 4000).catch(bgFailed); }
+        return prepCall({ op: 'pre', img: { data: img.data, width: ow, height: oh }, opt: opt }, [img.data.buffer]);
       })
       .then(function (pre) {
+        if (look) { fl.sharp = pre.sharpness; noteCloseness(track, pre.sharpness, pre.sharpness < track.sched.minSharpness(view), fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2); return null; }
         track.sched.noteSharpness(view, pre.sharpness, pre.skipped);
         noteCloseness(track, pre.sharpness, pre.skipped, fl, fl.diff == null || fl.diff < (fl.thr[0] + fl.thr[1]) / 2);
         fl.sharp = pre.sharpness;
         if (pre.skipped) { fl.blurSkipped = true; debug('blurry frame skipped (' + pre.sharpness + ')'); return null; }
         var nx = track.sched.next(pre.boxes); angle = nx.angle; fl.angle = angle;
-        if (nx.flipped) fl.flipped = true;                       // this frame is the upside-down retry
-        return prepCall({ op: 'rot', angle: angle });
+        pic = pre.pic;
+        return prepCall({ op: 'rot', angle: angle, pic: pic });
       })
       .then(function (r) {
         if (!r) return null;
-        var c = toCanvas(r);
+        var w2 = performance.now(), c = toCanvas(r); PageWatch.work('handOver', w2);
         tm.prep = performance.now() - tm.p0; tm.o0 = performance.now();
         c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 };   // read by the UI test's OCR stand-in
         return recognize(c).then(function (res) { res.canvas = c; return res; });
       })
       .then(function (res) {
-        if (!res) return;
+        if (!res) return null;
         tm.ocr = performance.now() - tm.o0;
-        noteFrameTime(performance.now() - t0);
-        if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
         readOf(res);
+        if (res.cands.length || track.kind !== 'region' || !Core.looksUpsideDown(res.text) || !scanning || document.hidden || overlayOpen()) return res;
+        // looks like a sticker upside down: turn the same picture and read it again now
+        var ta = (angle + 180) % 360, o1 = performance.now(), c;
+        return prepCall({ op: 'rot', angle: ta, pic: pic }).then(function (r) { c = toCanvas(r); c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 }; return recognize(c); }).then(function (res2) {
+          readOf(res2); res2.canvas = c; tm.turn = performance.now() - o1;
+          track.sched.tried.push(ta);
+          var better = res2.cands.length > 0 || (res2.codeLike && !res.codeLike);
+          fl.turned = [better ? 1 : 0, String((better ? res : res2).text).replace(/\s+/g, ' ').trim().slice(0, 60)];   // [turned read used, text of the other one]
+          if (!better) return res;
+          angle = ta; fl.angle = ta; return res2;
+        }, function () { return res; });
+      })
+      .then(function (res) {
+        if (!res) return;
+        noteFrameTime(performance.now() - t0);
+        var sw = slowWatch.push(Math.round(tm.ocr), Date.now());
+        PageWatch.read();
+        if (sw) { UsageLog.event({ type: 'slowReads', slow: sw.slow, median: sw.median, reads: sw.reads, lastedMs: sw.lastedMs, barcodeMs: recentBarcodeMs() }); if (sw.slow) PageWatch.probe('slow reads'); }
+        if (UsageLog.cropsOn()) ocrCanvas2 = res.canvas;
         var cands = res.cands, codeLike = res.codeLike;
         if (codeLike) lastCodeLikeAt = Date.now();
         var changed = tracker.report(track, angle, cands, res.lines, Date.now());
-        if (!cands.length && track.kind === 'region' && Core.looksUpsideDown(res.text)) {
-          var fa = track.sched.flipNext(angle, Date.now()); if (fa != null) fl.flipNext = fa;   // try it upside down next
-        }
         fl.text = String(res.text).replace(/\s+/g, ' ').trim().slice(0, 80);
         fl.cands = cands.map(function (c) { return c.code + ':' + c.cls; });
         fl.codeLike = codeLike;
         if (changed) { fl.newResult = tracker.results.filter(function (x) { return x.isNew; }).map(function (x) { return x.code + (x.found ? '' : '?'); }); fl.sinceView = sinceView(); }
         debug(Math.round(performance.now() - t0) + 'ms ' + 'region ' + track.id + '/' + tracker.tracks.length + ' ' + angle + '° ' + view.mode + view.offset + ' x' + view.zoom + ' | ' + String(res.text).replace(/\s+/g, ' ').slice(0, 80) + (cands.length ? ' → ' + cands.map(function (c) { return c.code + ':' + c.cls; }).join(',') : ''));
-        if (changed) renderResult();
+        if (changed) { var w4 = performance.now(); renderResult(); PageWatch.work('card', w4); }
       })
       .catch(function (e) { console.warn('frame failed', e); fl.error = String(e && e.message || e).slice(0, 80); })
       .then(function () {
         fl.ms = { search: Math.round(tm.search || 0), prep: Math.round(tm.prep || 0), ocr: Math.round(tm.ocr || 0), total: Math.round(performance.now() - t0) };
+        if (tm.turn) fl.ms.turn = Math.round(tm.turn);
+        if (vf) fl.ms.grab = Math.round(tm.grab || 0);           // background copy, part of search
         fl.shown = tracker.visible(Date.now()).map(function (x) { return x.code + (x.found ? '' : '?') + (x.stale ? '(stale)' : ''); });
         if (idleNow()) fl.idle = true; else if (bcFast()) fl.bcFast = true;
-        UsageLog.frame(fl, ocrCanvas2);
+        var w3 = performance.now();
+        if (look && !fl.error && !fl.tooCloseStart) { looks.n++; looks.ms += fl.ms.total; if (fl.newView) looks.newView = true; }   // counted on the next read's entry
+        else {
+          if (look) fl.look = true;
+          if (looks.n) { fl.looks = [looks.n, looks.ms]; if (looks.newView) fl.newView = true; looks = { n: 0, ms: 0 }; }
+          UsageLog.frame(fl, ocrCanvas2);
+        }
+        PageWatch.work('log', w3);
         frameInFlight = false;
         drawOverlay(null);
         updateHint();
         var idle = idleNow();                                    // empty, still picture for a while -> save battery
-        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : 20);
+        if (scanning) loopTimer = setTimeout(tick, idle ? 600 : look ? 40 : 20);
       });
   }
   // what one text read found: candidate codes (plus a printed EAN looked up in the barcode table) and whether it
@@ -1866,14 +2130,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function idleNow() { var now = Date.now(); return now - lastCodeLikeAt > 20000 && now - lastLiveAt > 5000; }
   // ---------- "too close" hint ----------
   // Phone cameras can't focus closer than ~7-10 cm, and many phones switch to a worse lens when something gets very
-  // close. Two cases, each needing 2 frames in a row while the picture is fairly steady (blur while moving is motion
+  // close. Two cases, each needing 2 frames in a row, 0.3 s apart, while the picture is fairly steady (blur while moving is motion
   // blur, not closeness): (a) the label being read covers a large area of the picture and is much blurrier than this
   // phone's best of the last 5 s; (b) a label was big within the last 3 s and now the picture is so blurry that no
   // label is found at all (what happens when the tag is brought too close). Shows for 2.5 s. "Big" is by area AND
   // tag-like proportions (width/height between 1:3 and 3:1): a single line of text is often found as a wide, thin
   // label, and hangers / plastic edges as tall, thin ones (two false alarms in a real session came from 15x72% and
   // 27x81% "labels").
-  var sharpRef = [], tooCloseRun = 0, tooCloseUntil = 0, lastBigAt = 0;
+  var sharpRef = [], tooCloseRun = 0, tooCloseSince = 0, tooCloseUntil = 0, lastBigAt = 0;
   function noteCloseness(track, sharp, skipped, fl, steady) {
     var now = Date.now(), b = track.box;
     sharpRef = sharpRef.filter(function (r) { return now - r.t < 5000; });
@@ -1886,7 +2150,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var bigBlurry = steady && region && tagShape && area >= 0.3 && (skipped || sharp < 0.35 * best);
     var lostInBlur = steady && !region && now - lastBigAt < 3000 && (skipped || sharp < 0.15 * best);
     tooCloseRun = bigBlurry || lostInBlur ? tooCloseRun + 1 : 0;
-    if (tooCloseRun >= 2) { tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
+    if (tooCloseRun === 1) tooCloseSince = now;
+    if (tooCloseRun >= 2 && now - tooCloseSince >= 300) { if (now > tooCloseUntil) fl.tooCloseStart = true; tooCloseUntil = now + 2500; lastBigAt = now; fl.tooClose = true; updateHint(); }
   }
   function debug(msg) { if (localStorage.getItem(LS.debug) === '1') { var d = $('debug'); d.hidden = false; d.textContent = msg; } }
 
@@ -1911,14 +2176,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   // barcodes in a picture -> [{ean, code, size, found, x, y}] (x, y: centre, 0..1), nearest the middle first.
   // code '' = barcode not in the database; found = its item code is in the location table.
+  function barcodeList(list, w, h) {
+    return list.map(function (b) {
+      var ean = Core.barcodeKey(b.rawValue), hit = ean && barcodes.get(ean), bb = b.boundingBox;
+      return ean && { ean: ean, code: hit ? hit.code : '', size: hit ? hit.size : '', found: !!(hit && Core.lookup(index, hit.code)),
+        x: (bb.x + bb.width / 2) / w, y: (bb.y + bb.height / 2) / h };
+    }).filter(Boolean).sort(function (a, b) { return Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5); });
+  }
   function readBarcodes(source, w, h) {
-    return initBarcode().then(function (d) { return d.detect(source); }).then(function (list) {
-      return list.map(function (b) {
-        var ean = Core.barcodeKey(b.rawValue), hit = ean && barcodes.get(ean), bb = b.boundingBox;
-        return ean && { ean: ean, code: hit ? hit.code : '', size: hit ? hit.size : '', found: !!(hit && Core.lookup(index, hit.code)),
-          x: (bb.x + bb.width / 2) / w, y: (bb.y + bb.height / 2) / h };
-      }).filter(Boolean).sort(function (a, b) { return Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5); });
-    }).catch(function () { return []; });
+    return initBarcode().then(function (d) { return d.detect(source); }).then(function (list) { return barcodeList(list, w, h); }).catch(function () { return []; });
   }
   // Many adidas tags print the EAN sideways in a crowded label, which the bar decoder often can't read; the 13
   // printed digits next to it are large and clear, so OCR reads them -> look them up like a scanned barcode.
@@ -1941,15 +2207,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     var V = visibleRect();
     if (!V) { setTimeout(barcodeTick, 300); return; }
     var s = Math.min(1, BD_W / Math.max(V.w, V.h)), w = Math.round(V.w * s), h = Math.round(V.h * s), t0 = performance.now();
-    bcCanvas.width = w; bcCanvas.height = h;
-    bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
-    readBarcodes(bcCanvas, w, h).then(function (bcs) {
+    var vf = BgGrab.barcodeFrame($('video')), way = vf ? 'background' : 'page', found;
+    if (vf) {
+      PageWatch.work('takeFrame', t0);
+      found = BgGrab.detect(vf, V, w, h).then(function (m) { PageWatch.background('barcode', m.grabMs); return barcodeList(m.list, w, h); }).catch(function () { return []; });
+    } else {
+      bcCanvas.width = w; bcCanvas.height = h;
+      bcCtx.drawImage($('video'), V.x, V.y, V.w, V.h, 0, 0, w, h);
+      PageWatch.work('grabBarcode', t0);
+      found = readBarcodes(bcCanvas, w, h);
+    }
+    found.then(function (bcs) {
+      PageWatch.barcode(way, bcs.length > 0);
+      bcTimes.push({ t: Date.now(), ms: Math.round(performance.now() - t0) });
       var b = bcs[0];
       if (b) {
         lastCodeLikeAt = Date.now();
         tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
         var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
-        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
+        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, way: way, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
           sinceView: changed ? sinceView() : undefined });
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();
@@ -2025,6 +2301,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       trim: trim,
       session: function (info) { info.type = 'session'; info.t = Date.now(); put('entries', info); },
       camera: function (info) { info.type = 'camera'; info.t = Date.now(); put('entries', info); },
+      event: function (info) { info.t = Date.now(); put('entries', info); },
       upload: function (info) { info.type = 'upload'; info.t = Date.now(); put('entries', info); },
       barcode: function (info) { info.type = 'barcode'; info.t = Date.now(); if (info.shown) {
           lastResultAt = info.t;
@@ -2236,6 +2513,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   // ---------- settings / setup / share link ----------
   function openSettings() {
     $('srcInput').value = localStorage.getItem(LS.src) || ''; $('srcStatus').textContent = ''; $('shareOut').hidden = true;
+    if (!index) $('advancedBox').open = true;                 // no data yet: the sheet link is what they came for
     $('debugToggle').checked = localStorage.getItem(LS.debug) === '1';
     $('boxesToggle').checked = localStorage.getItem(LS.boxes) === '1';
     $('logCropsToggle').checked = UsageLog.cropsOn(); $('logUnlimitedToggle').checked = UsageLog.unlimitedOn(); showLogSize();
