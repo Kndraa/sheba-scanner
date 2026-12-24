@@ -97,7 +97,10 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself), then set `VERSION` in `index.html` to the release number (drop the fourth number, e.g. 1.3.9.9 → 1.3.9). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-The beta (1.4.0.7-beta) is currently the same as the normal app (1.4.0).
+What is in the beta now (1.4.1.1-beta, leading to release 1.4.1), compared to the normal app (1.4.0):
+
+- **Stays on an almost-right read:** when a read holds a code-like word with a wrong character or two ("KFGO0706" for KF6075) or a price the right way up, the same label is read again at the same angle, at most twice in a row; then the other labels get their turn. In all logs (220 such reads) doing that gave the code 42% of the time, going to another label 11%, and the app went elsewhere 3 times out of 4. A turned (upside-down) read that is almost right now also keeps its angle. Reads made this way log `again: true`.
+- **Another reading of an unclear letter:** a letter among the digits was only ever read as one digit (T = 7, O = 0), so "INT500" showed as IN7500 "not in table" while the tag said IN1500, and "JMO185" as JM0185 instead of JM9185. When the usual digit gives no code from the table, T = 1 and O = 9 are tried too, and used only when exactly one code in the table fits. Characters read as digits are never changed, because neighbouring numbers (KF6072 / KF6075) are different items.
 
 ## Files
 

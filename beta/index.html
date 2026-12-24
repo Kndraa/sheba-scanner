@@ -417,6 +417,21 @@ var Core = (function () {
   var TO_LETTER = { '0': 'O', '1': 'I', '5': 'S', '8': 'B', '2': 'Z', '6': 'G' };
   var TO_DIGIT = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', T: '7', S: '5', B: '8', Z: '2', G: '6' };
   var STRICT_RE = /^[A-Z]{2}\d{4}$/;
+  // A letter among the digits is read as ONE digit above (T = 7, O = 0). When that gives no sheet code, these are tried
+  // too: "INT500" was IN1500, "JMO185" was JM9185 (Dec 24 log; both showed as a wrong "not in table" code). Used only
+  // when exactly one sheet code fits. A digit that was read as a digit is never changed: KF6072 and KF6075 are two items.
+  var OTHER_DIGIT = { T: '1', O: '9' };
+  function otherReading(raw, index) {
+    if (!index || !/^[A-Z]{2}[A-Z0-9]{4}$/.test(raw)) return null;
+    var opts = [raw.slice(0, 2)], i;
+    for (i = 2; i < 6; i++) {
+      var ch = raw[i], ds = /\d/.test(ch) ? [ch] : [TO_DIGIT[ch], OTHER_DIGIT[ch]].filter(Boolean), next = [];
+      opts.forEach(function (o) { ds.forEach(function (d) { next.push(o + d); }); });
+      opts = next;
+    }
+    var hits = opts.filter(function (c) { return index.byCode[c]; });
+    return hits.length === 1 ? hits[0] : null;
+  }
 
   // returns {code, letterFixes, digitFixes} or null
   function fixToken(t) {
@@ -511,6 +526,8 @@ var Core = (function () {
         return;
       }
       if (kind === 'embedded') return;
+      var other = kind === 'exact' ? otherReading(raw, index) : null;
+      if (other) { push({ code: other, raw: raw, cls: lowConf ? 'fuzzy' : 'weak', kind: 'other', fixes: df, inSheet: true, conf: conf }); return; }
       var fz = (kind === 'exact' || kind === 'long') ? fuzzy(raw) : null;
       if (fz) {   // exactly one sheet code once one extra character is dropped -> a normal (shown) read; else "similar"
         push({ code: fz.code, raw: raw, cls: fz.extra && !lowConf ? 'weak' : 'fuzzy', kind: fz.extra ? 'extra' : kind, fixes: 1, inSheet: true, conf: conf });
@@ -776,10 +793,20 @@ var Core = (function () {
       });
     });
   }
+  // An almost-right read: a code-like word with a wrong character or two ("KFGO0706", "KQB2006"), or a price the right
+  // way up (26990, 31980). In all logs (220 such reads) reading the same label at the same angle again gave the code 42%
+  // of the time, going to another label 11%, yet the app went elsewhere 3 times out of 4.
+  function almostRight(lines) {
+    var words = typeof lines === 'string' || !lines ? String(lines || '').split(/\s+/) : [].concat.apply([], lines.map(function (l) { return l.map(function (w) { return w.text; }); }));
+    return words.some(function (w) {
+      w = String(w).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return (/^[A-Z]{2}[A-Z0-9]{3,6}$/.test(w) && (w.match(/\d/g) || []).length >= 3) || /^[1-9]\d{2}[089]0$/.test(w);
+    });
+  }
   // cands found -> stay on this rotation; only "promising" -> give it 2 more frames; nothing -> move on after 3 misses
   LiveScheduler.prototype.report = function (angle, cands, lines) {
     if (cands && cands.length) { this.sticky = angle; this.misses = 0; return; }
-    if (looksPromising(lines)) {
+    if (looksPromising(lines) || almostRight(lines)) {
       if (this.sticky == null) { this.sticky = angle; this.misses = 1; } else this.misses = Math.min(this.misses, 1);
       return;
     }
@@ -809,7 +836,7 @@ var Core = (function () {
   }
   function RegionTracker(opts) {
     opts = opts || {};
-    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0;
+    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0; this.again = null;
     this.aspect = opts.aspect || 0.5;                       // visible picture width / height
     this.center = this.makeTrack(this.centerBox(), 'center');
     this.barcode = this.makeTrack({ x: 0.5, y: 0.5, w: 0, h: 0 }, 'barcode');   // barcode reads of the whole picture
@@ -873,6 +900,7 @@ var Core = (function () {
     var recent = function (t) { return self.frame - t.candAt < 8; };
     if (!live.length) { this.weak = 0; return ++this.empty % 12 ? null : this.center; }
     this.empty = 0;
+    var stay = this.stayOn(live); if (stay) return stay;
     var good = live.filter(function (t) { return recent(t) || !tooShort(t.box, self.aspect); });
     if (!good.length) { if (++this.weak % 3) return null; if (this.weak % 9 === 0) return this.center; good = live; }
     else { this.weak = 0; this.picks++; if (!this.tracks.some(recent) && this.picks % 6 === 0) return this.center; }
@@ -884,6 +912,30 @@ var Core = (function () {
       if (p > bestP) { bestP = p; best = t; }
     });
     return best;
+  };
+  // After an almost-right read the same label goes next, at the same angle, for at most 2 more reads; then 8 pictures
+  // without it, so a code that really isn't in the table can't keep the other labels waiting. The label may have got a
+  // new number in between (it moved): then the nearest one within a tenth of the picture is taken.
+  RegionTracker.prototype.stayOn = function (live) {
+    var a = this.again; if (!a || a.left <= 0 || this.frame - a.frame > 4) return null;
+    var t = live.filter(function (x) { return x.id === a.id; })[0];
+    if (!t) {
+      var bestD = 0.1;
+      live.forEach(function (x) { var d = Math.hypot(x.box.x + x.box.w / 2 - a.cx, x.box.y + x.box.h / 2 - a.cy); if (d < bestD) { bestD = d; t = x; } });
+      if (!t) return null;
+      a.id = t.id; if (t.sched.sticky == null) { t.sched.sticky = a.angle; t.sched.misses = 1; }
+    }
+    a.left--; a.frame = this.frame;
+    return t;
+  };
+  RegionTracker.prototype.noteAlmost = function (track, angle, cands, lines) {
+    if (track.kind !== 'region') return;
+    var a = this.again, b = track.box, self = this;
+    if (cands.some(function (c) { return c.inSheet && c.cls !== 'fuzzy'; })) { if (a && a.id === track.id) this.again = null; return; }   // read it
+    if (!cands.length && !almostRight(lines)) return;
+    if (this.results.some(function (r) { return r.found && r.trackId === track.id && self.frame - r.frameSeen < 4; })) return;             // already on the card
+    if (a && this.frame - a.frame <= 8) { if (a.id === track.id) { a.angle = angle; a.cx = b.x + b.w / 2; a.cy = b.y + b.h / 2; } return; }
+    this.again = { id: track.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2, angle: angle, left: 2, frame: this.frame };
   };
   // feed one OCR read of `track`; returns true when the list of shown results changed
   // A text read that is not in the table and differs in one character from a code a barcode just gave is almost always
@@ -910,6 +962,7 @@ var Core = (function () {
     track.lastOcr = this.frame;
     track.lastCodes = cands.filter(function (c) { return c.cls !== 'fuzzy'; }).map(function (c) { return c.code; });
     track.sched.report(angle, cands, lines);
+    this.noteAlmost(track, angle, cands, lines);
     if (cands.length || looksPromising(lines)) track.candAt = this.frame;
     var self = this, changed = false;
     // results whose code is read again stay fresh
@@ -1279,7 +1332,7 @@ var Core = (function () {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
     barcodeUrl: barcodeUrl, barcodeKey: barcodeKey, buildBarcodeIndex: buildBarcodeIndex,
-    codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
+    almostRight: almostRight, codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
     estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch, toPGM: toPGM
@@ -1291,7 +1344,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.0.7';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.1.1';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -2014,6 +2067,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         track = tracker.pick();
         look = !track;                                           // nothing worth reading: only measure sharpness (for the "too close" hint)
         if (look) { track = tracker.center; view = track.sched.views[0]; } else view = track.sched.nextView();
+        if (tracker.again && tracker.again.id === track.id && tracker.again.frame === tracker.frame) fl.again = true;   // read again after an almost-right read
         if (!look) fl.labels = tracker.tracks.filter(function (t) { return t.seen === tracker.frame; }).map(function (t) {   // for judging the choice later
           return [t.id, Math.round(10 * (Core.labelLetters(t.box, V.w / V.h) || 0)) / 10, Math.round((t.box.size || 0) * 1000), Math.round(t.score), Math.round((t.box.x + t.box.w / 2) * 100), Math.round((t.box.y + t.box.h / 2) * 100)]; });
         var b = track.box, x = V.x + b.x * V.w, y = V.y + b.y * V.h, w = b.w * V.w, h = b.h * V.h;
@@ -2063,7 +2117,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         return prepCall({ op: 'rot', angle: ta, pic: pic }).then(function (r) { c = toCanvas(r); c.__region = { track: track.id, cx: track.box.x + track.box.w / 2, cy: track.box.y + track.box.h / 2 }; return recognize(c); }).then(function (res2) {
           readOf(res2); res2.canvas = c; tm.turn = performance.now() - o1;
           track.sched.tried.push(ta);
-          var better = res2.cands.length > 0 || (res2.codeLike && !res.codeLike);
+          var better = res2.cands.length > 0 || (res2.codeLike && !res.codeLike) || (Core.almostRight(res2.lines) && !Core.almostRight(res.lines));
           fl.turned = [better ? 1 : 0, String((better ? res : res2).text).replace(/\s+/g, ' ').trim().slice(0, 60)];   // [turned read used, text of the other one]
           if (!better) return res;
           angle = ta; fl.angle = ta; return res2;

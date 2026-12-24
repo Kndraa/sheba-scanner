@@ -142,6 +142,26 @@ if (Core.looksUpsideDown && !Core.LiveScheduler.prototype.flipNext) {   // 1.4.0
   eq(['L 06692 LYSS', '86 LOLPSM', 'OL 08 CLOO9AM', '6 LOLPSM 2', 'L L6669Z LPSSING FNT', 'LY 08608 UN'].map(Core.looksUpsideDown), [true, true, true, true, true, true]);
   eq(['31980 27110', 'TNN 41990 35585', 'JMEE41 W44440 26990', 'AR W G 82 333 51 A ANT N AEE SN Z'].map(Core.looksUpsideDown), [false, false, false, false]);
 }
+// almost-right reads: another reading of a letter, and staying on that label at that angle for 2 more reads
+if (Core.almostRight) {
+  const one = (w, ix, conf) => Core.extractCandidates([[{ text: w, conf: conf || 90 }]], ix).map(x => x.code + ':' + x.cls);
+  const ixA = Core.buildIndex([['L-1', 'Men', 'IN1500'], ['L-2', 'Men', 'JM9185'], ['L-3', 'Men', 'KF6072'], ['L-4', 'Men', 'KF6075']]);
+  eq([one('INT500', ixA), one('JMO185', ixA), one('INT500', ixA, 30)], [['IN1500:weak'], ['JM9185:weak'], ['IN1500:fuzzy']]);
+  eq(one('KF6079', ixA), ['KF6079:unknown']);                                       // read digits are never changed
+  const ixB = Core.buildIndex([['L-1', 'Men', 'IN1500'], ['L-2', 'Men', 'IN7500']]), ixC = Core.buildIndex([['L-1', 'Men', 'JM9905'], ['L-2', 'Men', 'JM0995']]);
+  eq([one('INT500', ixB), one('JMOO05', ixC)], [['IN7500:strong'], ['JM9905:weak']]);   // the usual reading wins when it is in the table
+  eq(one('JMOO05', Core.buildIndex([['L-1', 'Men', 'JM9005'], ['L-2', 'Men', 'JM0905']])), []);   // two codes fit: neither is shown
+  eq(['KFGO0706 33000', 'KQB2006', '269 26990', 'KFE8075 35995'].map(Core.almostRight), [true, true, true, true]);
+  eq(['ESIC JESE Y4 2 JO', 'LUE H 17 140414', '0 0BBEL SLO9HA', ''].map(Core.almostRight), [false, false, false, false]);
+  const A = { x: 0.3, y: 0.4, w: 0.36, h: 0.1, size: 0.03, score: 10 }, B = { x: 0.3, y: 0.6, w: 0.36, h: 0.1, size: 0.03, score: 10 }, L = w => [[{ text: w, conf: 20 }]];
+  const t5 = new Core.RegionTracker(); let now = 0; const step = (boxes, word) => { t5.update(boxes); const p = t5.pick(); t5.report(p, 80, [], L(word), now += 300); return p; };
+  const first = step([A, B], 'KFGO0706'), seq = [1, 2, 3].map(() => step([A, B], 'KFGO0706') === first);
+  eq(seq, [true, true, false]);                                                     // 2 more reads, then another label gets its turn
+  eq(first.sched.sticky, 80);
+  const t6 = new Core.RegionTracker(); t6.update([A, B]); const p6 = t6.pick(); t6.report(p6, 80, [], L('KQB2006'), 1);
+  const mv = p6.box === A ? { x: 0.34, y: 0.36, w: 0.36, h: 0.1, size: 0.03, score: 10 } : { x: 0.34, y: 0.64, w: 0.36, h: 0.1, size: 0.03, score: 10 }, rest = p6.box === A ? B : A;
+  t6.update([mv, rest]); eq(t6.pick().box === mv, true);
+}
 // slow text reads: one note when they turn slow and stay slow, one when they are back to normal
 if (Core.toPGM) {
   const w = new Core.SlowWatch(), notes = []; let t = 0;
