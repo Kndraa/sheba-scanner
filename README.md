@@ -99,7 +99,9 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself), then set `VERSION` in `index.html` to the release number (drop the fourth number, e.g. 1.3.9.9 → 1.3.9). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-The beta (1.4.2.2-beta) is currently the same as the normal app (1.4.1).
+What is in the beta now (1.4.2.3-beta, leading to release 1.4.2), compared to the normal app (1.4.1):
+
+- **An unknown barcode is shown only when it is read twice** (within 3 seconds). The phone's barcode reader sometimes gets a few digits wrong, and that number flashed as "Barcode not in the database" just before the right item (about 10 times in the logs of Dec 14-28). Barcodes that are in the barcodes tab still show from their first read. A first read that is held back is logged with `held: true`.
 
 Tried in 1.4.2.1 and removed: letting labels with very little text wait (read only every 3rd picture, with a higher limit while shoe boxes are scanned). Such labels never gave a code, but skipping them gained nothing measurable, made reading feel slower and more regular, and could hold up a sticker that looks almost empty while it is still blurry (3 of 53 text results). Shoe boxes nearly always have a barcode, which is read first anyway.
 

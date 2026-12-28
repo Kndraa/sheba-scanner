@@ -994,6 +994,22 @@ var Core = (function () {
     }
     return changed;
   };
+  // Barcodes read in one picture (nearest the middle first) -> the one to report, or null. A barcode in the database counts
+  // at once. One that isn't must be read twice within 3 s: single unknown reads are often the phone's reader getting a few
+  // digits wrong ("4069993211400" for 4069993215200, Dec 28), and flashed as "not in the database" just before the right
+  // item. About 10 such flashes in the logs of Dec 14-28. While the barcode result on the card is a code from the table
+  // nothing changes here: the reading rule (ScanFilter) already asks for two unknown reads in a row before replacing it.
+  RegionTracker.prototype.pickBarcode = function (list, now) {
+    var seen = this.unknownBarcodes || (this.unknownBarcodes = {}), cur = this.barcode.filter.current, pick = null;
+    if (cur && cur.found) return list[0] || null;
+    Object.keys(seen).forEach(function (e) { if (now - seen[e] > 3000) delete seen[e]; });
+    list.forEach(function (b) {
+      var ok = !!b.code || seen[b.ean] != null;
+      if (!b.code) seen[b.ean] = now;
+      if (ok && !pick) pick = b;
+    });
+    return pick;
+  };
   // results to show now: expired ones removed (12 s unseen), stale ones (3 s unseen) flagged, closest to centre first
   RegionTracker.prototype.visible = function (now) {
     var self = this;
@@ -1344,7 +1360,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.2.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.2.3';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -2274,12 +2290,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     found.then(function (bcs) {
       PageWatch.barcode(way, bcs.length > 0);
       bcTimes.push({ t: Date.now(), ms: Math.round(performance.now() - t0) });
-      var b = bcs[0];
+      var use = tracker.pickBarcode(bcs, Date.now()), b = use || bcs[0];     // use: null = unknown, read for the first time
       if (b) {
         lastCodeLikeAt = Date.now();
-        tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
-        var changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
-        if (b.ean !== lastBcEan) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, way: way, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed,
+        var changed = false;
+        if (use) {
+          tracker.barcode.box = { x: b.x, y: b.y, w: 0, h: 0 };
+          changed = tracker.report(tracker.barcode, 0, [barcodeCand(b)], null, Date.now());
+        }
+        if (b.ean !== lastBcEan || changed) UsageLog.barcode({ ms: Math.round(performance.now() - t0), decoder: bdKind, way: way, ean: b.ean, code: b.code, size: b.size, hit: !!b.code, found: b.found, shown: changed, held: use ? undefined : true,
           sinceView: changed ? sinceView() : undefined });
         debug('barcode ' + b.ean + ' → ' + (b.code || 'not in database') + (b.size ? ' / ' + b.size : '') + ' (' + Math.round(performance.now() - t0) + 'ms ' + bdKind + ')');
         if (changed) renderResult();

@@ -162,6 +162,15 @@ if (Core.almostRight) {
   const mv = p6.box === A ? { x: 0.34, y: 0.36, w: 0.36, h: 0.1, size: 0.03, score: 10 } : { x: 0.34, y: 0.64, w: 0.36, h: 0.1, size: 0.03, score: 10 }, rest = p6.box === A ? B : A;
   t6.update([mv, rest]); eq(t6.pick().box === mv, true);
 }
+// barcodes: a known one counts at once, an unknown one only when read twice within 3 s
+if (Core.RegionTracker.prototype.pickBarcode) {
+  const bad = { ean: '4069993211400', code: '' }, good = { ean: '4069993215200', code: 'KS3301', found: true }, noLoc = { ean: '4069993486556', code: 'KS2563', found: false };
+  const T = () => new Core.RegionTracker(), e = b => b && b.ean;
+  let t = T(); eq([e(t.pickBarcode([bad], 1000)), e(t.pickBarcode([good], 1180))], [null, good.ean]);        // the Dec 28 flash
+  t = T(); eq([e(t.pickBarcode([bad], 1000)), e(t.pickBarcode([], 1200)), e(t.pickBarcode([bad], 1400))], [null, null, bad.ean]);   // really unknown
+  t = T(); eq([e(t.pickBarcode([bad], 1000)), e(t.pickBarcode([bad], 4500))], [null, null]);                 // too long ago
+  t = T(); eq([e(t.pickBarcode([noLoc], 1000)), e(t.pickBarcode([bad, good], 1100)), t.pickBarcode([], 1200)], [noLoc.ean, good.ean, null]);
+}
 // slow text reads: one note when they turn slow and stay slow, one when they are back to normal
 if (Core.toPGM) {
   const w = new Core.SlowWatch(), notes = []; let t = 0;
