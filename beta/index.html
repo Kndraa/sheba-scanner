@@ -836,7 +836,7 @@ var Core = (function () {
   }
   function RegionTracker(opts) {
     opts = opts || {};
-    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0; this.again = null; this.boxAt = null;
+    this.tracks = []; this.nextId = 1; this.frame = 0; this.results = []; this.picks = 0; this.empty = 0; this.weak = 0; this.again = null;
     this.aspect = opts.aspect || 0.5;                       // visible picture width / height
     this.center = this.makeTrack(this.centerBox(), 'center');
     this.barcode = this.makeTrack({ x: 0.5, y: 0.5, w: 0, h: 0 }, 'barcode');   // barcode reads of the whole picture
@@ -889,28 +889,19 @@ var Core = (function () {
   function codeFit(b, aspect) { var n = labelLetters(b, aspect); return n == null ? 1 : along(FIT_LEN, n) * along(FIT_SIZE, b.size); }
   // too short for a code line; big letters are let through (a tag held close can have its code line cut off)
   function tooShort(b, aspect) { var n = labelLetters(b, aspect); return n != null && n < 9 && b.size < 0.05; }
-  // How much text a label holds (its score) says whether it can hold a code at all. Dec 23-28 logs, 1,941 label reads with
-  // exact scores: under 5 (a few specks) 0 codes in 437 reads. On SHOE BOXES the code sits in a big block of text: the 13
-  // reads with a code had 14 and up, and under 8 there were 0 in 185 reads (40% of the label reading time). On clothes the
-  // price stickers are at 7-10, so the limit of 8 only counts while boxes are being scanned: for 20 s after a barcode with
-  // a shoe size (45 of 45 barcodes in a box session, 1 of 517 in clothes sessions) or a read with words from a box label,
-  // and not after a code came from a label with less text. (A limit of 14 was tried: no margin, too few box reads yet.)
-  var BOX_MS = 20000, BOX_WORDS = /SAMBA|SPEZIAL|HANDBAL|GAZELLE|CAMPUS|SUPERSTAR|ADISTAR|ORIGINALS|ABSBOX|EANPO|FTWWHT|FTWBLA/;
-  function shoeSize(s) { s = String(s || '').trim(); return s !== '1' && /^-?(\d|1[0-5])(-?K?-?)$/.test(s); }   // "5-", "6K", "8-K", "-7", "12"
-  function tooThin(b, onBoxes) { return b.score != null && b.score < (onBoxes ? 7.5 : 4.5); }
   // Which label to read in this picture, or null = read nothing, just look at the next picture.
   //  - no label found in THIS picture: 5,151 such reads (of the middle, or of where a label was one picture ago) gave no
   //    code at all and took 42% of the scanning time -> only look; one read of the middle every 12 pictures, to be safe
-  //  - only labels too short or with too little text for a code: read every 3rd picture (every 3rd of those reads is the middle)
+  //  - only labels too short for a code: read every 3rd picture (every 3rd of those reads is the middle)
   //  - else the best mix of code-likeness, text-likeness, closeness to the centre and time since the last read; every
   //    6th read is the middle while nothing code-like was read (small sewn labels that the search misses)
-  RegionTracker.prototype.pick = function (now) {
-    var self = this, onBoxes = this.boxAt != null && (now || Date.now()) - this.boxAt < BOX_MS, live = this.tracks.filter(function (t) { return t.seen === self.frame; });
+  RegionTracker.prototype.pick = function () {
+    var self = this, live = this.tracks.filter(function (t) { return t.seen === self.frame; });
     var recent = function (t) { return self.frame - t.candAt < 8; };
     if (!live.length) { this.weak = 0; return ++this.empty % 12 ? null : this.center; }
     this.empty = 0;
     var stay = this.stayOn(live); if (stay) return stay;
-    var good = live.filter(function (t) { return recent(t) || !(tooShort(t.box, self.aspect) || tooThin(t.box, onBoxes)); });
+    var good = live.filter(function (t) { return recent(t) || !tooShort(t.box, self.aspect); });
     if (!good.length) { if (++this.weak % 3) return null; if (this.weak % 9 === 0) return this.center; good = live; }
     else { this.weak = 0; this.picks++; if (!this.tracks.some(recent) && this.picks % 6 === 0) return this.center; }
     var best = null, bestP = -1;
@@ -946,12 +937,6 @@ var Core = (function () {
     if (a && this.frame - a.frame <= 8) { if (a.id === track.id) { a.angle = angle; a.cx = b.x + b.w / 2; a.cy = b.y + b.h / 2; } return; }
     this.again = { id: track.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2, angle: angle, left: 2, frame: this.frame };
   };
-  RegionTracker.prototype.noteBox = function (track, cands, lines, now) {
-    if (track.kind === 'barcode') { if (cands[0] && cands[0].size) this.boxAt = shoeSize(cands[0].size) ? now : null; return; }
-    var text = typeof lines === 'string' ? lines : (lines || []).map(function (l) { return l.map(function (w) { return w.text; }).join(''); }).join(' ');   // plain text or lines of words
-    if (BOX_WORDS.test(text.toUpperCase().replace(/[^A-Z0-9 ]/g, ''))) this.boxAt = now;
-    else if (track.kind === 'region' && tooThin(track.box, true) && cands.some(function (c) { return c.inSheet && c.cls !== 'fuzzy'; })) this.boxAt = null;
-  };
   // feed one OCR read of `track`; returns true when the list of shown results changed
   // A text read that is not in the table and differs in one character from a code a barcode just gave is almost always
   // that code misread (Dec 23: barcode KF6078, text "KF8078" -> a second, wrong "not in table" entry). It is held back,
@@ -978,7 +963,6 @@ var Core = (function () {
     track.lastCodes = cands.filter(function (c) { return c.cls !== 'fuzzy'; }).map(function (c) { return c.code; });
     track.sched.report(angle, cands, lines);
     this.noteAlmost(track, angle, cands, lines);
-    this.noteBox(track, cands, lines, now);
     if (cands.length || looksPromising(lines)) track.candAt = this.frame;
     var self = this, changed = false;
     // results whose code is read again stay fresh
@@ -1348,7 +1332,7 @@ var Core = (function () {
     normalizeCode: normalizeCode, sourceToUrl: sourceToUrl, parseCSV: parseCSV, parseData: parseData, compactRows: compactRows,
     buildIndex: buildIndex, lookup: lookup, similarCodes: similarCodes, fixToken: fixToken,
     barcodeUrl: barcodeUrl, barcodeKey: barcodeKey, buildBarcodeIndex: buildBarcodeIndex,
-    almostRight: almostRight, shoeSize: shoeSize, codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
+    almostRight: almostRight, codeFit: codeFit, labelLetters: labelLetters, extractCandidates: extractCandidates, ScanFilter: ScanFilter, LiveScheduler: LiveScheduler, LIVE_VIEWS: LIVE_VIEWS, REGION_VIEWS: REGION_VIEWS, RegionTracker: RegionTracker, cropScale: cropScale, uploadTargets: uploadTargets, uploadAngles: uploadAngles, textQuality: textQuality, uploadCollect: uploadCollect, UPLOAD_MAX_CALLS: UPLOAD_MAX_CALLS,
     detectRegions: detectRegions, iou: iou, thumb: thumb, thumbDiff: thumbDiff, looksPromising: looksPromising, parseTSV: parseTSV,
     preprocess: preprocess, flatField: flatField, sharpness: sharpness, removeBlobs: removeBlobs, rotateGray: rotateGray, rotateAny: rotateAny, prepareRotation: prepareRotation,
     estimateAngles: estimateAngles, rotationPlan: rotationPlan, ViewDetector: ViewDetector, looksUpsideDown: looksUpsideDown, SlowWatch: SlowWatch, toPGM: toPGM
@@ -1360,7 +1344,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 /* ===== App (DOM, camera, OCR engine, storage). Pure logic lives in Core above. ===== */
 (function () {
   'use strict';
-  var VERSION = '1.4.2.1';   // beta builds add a 4th number; the normal app's version only changes on promotion
+  var VERSION = '1.4.2.2';   // beta builds add a 4th number; the normal app's version only changes on promotion
   // The same file runs as the normal app and as the beta at …/beta/. The beta keeps everything in its own storage
   // (settings, sheet data, usage log), so trying it never touches the normal app; promoting it is a plain copy.
   var BETA = /\/beta\/(index\.html)?$/.test(location.pathname), NS = BETA ? 'sheba-beta' : 'sheba';
@@ -2083,7 +2067,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         track = tracker.pick();
         look = !track;                                           // nothing worth reading: only measure sharpness (for the "too close" hint)
         if (look) { track = tracker.center; view = track.sched.views[0]; } else view = track.sched.nextView();
-        if (tracker.boxAt != null && Date.now() - tracker.boxAt < 20000) fl.box = true;      // scanning shoe boxes
         if (tracker.again && tracker.again.id === track.id && tracker.again.frame === tracker.frame) fl.again = true;   // read again after an almost-right read
         if (!look) fl.labels = tracker.tracks.filter(function (t) { return t.seen === tracker.frame; }).map(function (t) {   // for judging the choice later
           return [t.id, Math.round(10 * (Core.labelLetters(t.box, V.w / V.h) || 0)) / 10, Math.round((t.box.size || 0) * 1000), Math.round(t.score), Math.round((t.box.x + t.box.w / 2) * 100), Math.round((t.box.y + t.box.h / 2) * 100)]; });

@@ -99,12 +99,9 @@ New changes go there first; the normal app only changes when the beta is promote
 - A coworker link made in the beta opens the beta.
 - **Promoting the beta:** copy `beta/index.html` over `index.html` (the same file works in both places; it detects `/beta/` itself), then set `VERSION` in `index.html` to the release number (drop the fourth number, e.g. 1.3.9.9 → 1.3.9). `sw.js` is shared and already identical. Leave `beta/manifest.webmanifest` as it is.
 
-What is in the beta now (1.4.2.1-beta, leading to release 1.4.2), compared to the normal app (1.4.1):
+The beta (1.4.2.2-beta) is currently the same as the normal app (1.4.1).
 
-- **Labels with too little text wait:** the amount of text in a label (its `score` in the log) says whether it can hold a code. In 1,941 label reads with exact scores, labels under 5 never gave one (0 of 437), so they are only read every 3rd picture when nothing better is in view. While shoe boxes are being scanned the limit is 8 (0 of 185 reads there; the box reads with a code had 14 and up), because the code on a box sits in a big block of text. On clothes it stays at 5, because price stickers are at 7-10.
-  - *How it knows:* for 20 s after a barcode with a shoe size ("5-", "8-K"; 45 of 45 barcodes in a box session, 1 of 517 in clothes sessions) or a read with words from a box label ("SPEZIAL", "ORIGINALS"). A barcode with a clothes size ends it. Reads made in this state log `box: true`.
-  - *Tested:* on scenes put together from real label pictures it was about as fast as before, for boxes and for clothes, with slightly fewer wasted reads; those scenes show box labels with less text than in real life. Only one real box session so far, so the limits are careful.
-  - *Tried and dropped:* moving long labels up in the order (no gain on boxes, slightly slower on clothes) and a limit of 14 for boxes (no safety margin).
+Tried in 1.4.2.1 and removed: letting labels with very little text wait (read only every 3rd picture, with a higher limit while shoe boxes are scanned). Such labels never gave a code, but skipping them gained nothing measurable, made reading feel slower and more regular, and could hold up a sticker that looks almost empty while it is still blurry (3 of 53 text results). Shoe boxes nearly always have a barcode, which is read first anyway.
 
 ## Files
 
