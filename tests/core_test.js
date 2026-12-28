@@ -162,6 +162,22 @@ if (Core.almostRight) {
   const mv = p6.box === A ? { x: 0.34, y: 0.36, w: 0.36, h: 0.1, size: 0.03, score: 10 } : { x: 0.34, y: 0.64, w: 0.36, h: 0.1, size: 0.03, score: 10 }, rest = p6.box === A ? B : A;
   t6.update([mv, rest]); eq(t6.pick().box === mv, true);
 }
+// shoe boxes: a shoe-size barcode or box words make labels with little text wait; clothes stickers are not affected
+if (Core.shoeSize) {
+  eq(['5-', '6K', '8-K', '-7', '12', '9-'].map(Core.shoeSize), [true, true, true, true, true, true]);
+  eq(['M', 'XL', '7"', 'M 7"', '34"', '3232', '164', '92', '1', '', undefined].map(Core.shoeSize), Array(11).fill(false));
+  const sticker = { x: 0.3, y: 0.4, w: 0.36, h: 0.1, size: 0.03, score: 7 }, speck = { x: 0.3, y: 0.4, w: 0.36, h: 0.1, size: 0.03, score: 3 };
+  const picks = (t, b, now) => { let n = 0; for (let i = 0; i < 9; i++) { t.update([b]); if (t.pick(now)) n++; } return n; };
+  const bar = size => [{ code: 'KI2204', cls: 'strong', inSheet: true, ean: '4069987537790', size }], T7 = () => new Core.RegionTracker();
+  eq([picks(T7(), sticker, 1000), picks(T7(), speck, 1000)], [9, 3]);                                  // clothes: sticker always, specks every 3rd picture
+  const t7 = T7(); t7.report(t7.barcode, 0, bar('5-'), null, 1000);
+  eq([picks(t7, sticker, 2000), picks(t7, sticker, 22000)], [3, 9]);                                   // boxes: waits, for 20 s
+  const t8 = T7(); t8.report(t8.barcode, 0, bar('5-'), null, 1000); t8.report(t8.barcode, 0, bar('M'), null, 1500); eq(picks(t8, sticker, 2000), 9);   // back to clothes
+  const t9 = T7(), r9 = t9.update([{ x: 0.1, y: 0.1, w: 0.8, h: 0.3, size: 0.03, score: 30 }])[0];
+  t9.report(r9, 0, [], [[{ text: 'BALL', conf: 80 }, { text: 'SPEZIAL', conf: 80 }]], 1000); assert.strictEqual(t9.boxAt, 1000);
+  t9.report(r9, 0, [], 'JZ7808 P ESS JKT', 2000); assert.strictEqual(t9.boxAt, 1000);                    // plain text instead of words
+  t9.report(r9, 0, [], 'BALL SPEZIAL LO', 3000); assert.strictEqual(t9.boxAt, 3000);
+}
 // slow text reads: one note when they turn slow and stay slow, one when they are back to normal
 if (Core.toPGM) {
   const w = new Core.SlowWatch(), notes = []; let t = 0;
